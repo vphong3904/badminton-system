@@ -109,7 +109,7 @@ module.exports = {
       'Realtime (Socket.IO, G8.0): kết nối tới cùng cổng với REST, đường dẫn `/socket.io`, bắt tay `auth: { token: <JWT> }`. Server tự cho vào room `user:{id}` (và `admin` nếu là quản trị). Client gửi `lich:theo-doi` / `lich:bo-theo-doi` `{maCoSo, ngay}` (ack `{ok}`), server phát `lich-san:doi`, `thong-bao:moi`, `dat-san:cap-nhat`, `chat:*`… (xem docs/agent/features/community/README.md mục 5A). Socket chỉ là tín hiệu; nguồn sự thật là REST.',
     ].join('\n\n'),
   },
-  servers: [{ url: `http://localhost:${cauHinh.cong}`, description: 'Máy phát triển cục bộ' }],
+  servers: [{ url: '/', description: 'Máy chủ hiện tại' }],
   tags: [
     { name: 'Sức khỏe' },
     { name: 'Tài khoản' },
