@@ -23,7 +23,7 @@ async function khoiDongServer() {
         const maychuHttp = http.createServer(ungDung);
         khoiTaoRealtime(maychuHttp);
         maychuHttp.listen(cauHinh.cong, '0.0.0.0', () => {
-            console.log(`🚀 API chạy tại port: http://localhost${cauHinh.cong}/api-docs`);
+            console.log(`🚀 API chạy tại port: http://localhost:${cauHinh.cong}/api-docs`);
         });
 
         // Job nền: đơn confirmed đã qua giờ chơi → completed + nhắc khách đánh giá.
