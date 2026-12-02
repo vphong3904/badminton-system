@@ -3,12 +3,10 @@ const dichVu = require('../services/adminService');
 const dichVuThanhToan = require('../services/paymentService');
 const dichVuKhieuNai = require('../services/complaintService');
 const dichVuDanhGia = require('../services/reviewService');
-const dichVuSuKienAdmin = require('../services/suKienAdminService');
 const dichVuCongDong = require('../services/communityModerationService');
 const xuLyBatDongBo = require('../utils/asyncHandler');
 const { thanhCong } = require('../utils/response');
 const { phatCapNhatDatSan } = require('../realtime/datSan');
-const { phatLichTheoSuKien } = require('../realtime/suKien');
 
 const xuLy = (hamXuLy) =>
   xuLyBatDongBo(async (yeuCau, phanHoi) => thanhCong(phanHoi, await hamXuLy(yeuCau)));
@@ -37,10 +35,12 @@ exports.lietKeNhatKy = xuLy((yeuCau) => dichVu.lietKeNhatKy(yeuCau.query));
 
 // Quản lý tài khoản khách / chủ sân.
 exports.lietKeNguoiDung = xuLy((yeuCau) => dichVu.lietKeNguoiDung(yeuCau.query));
-exports.khoaTaiKhoan = xuLy(async (yeuCau) => { const r = await dichVu.khoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung, yeuCau.body); for (const id of (r.cacMaSuKien || [])) await phatLichTheoSuKien(id); return r; });
+exports.khoaTaiKhoan = xuLy((yeuCau) =>
+  dichVu.khoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung, yeuCau.body));
 exports.moKhoaTaiKhoan = xuLy((yeuCau) =>
   dichVu.moKhoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung));
-exports.khoaCoSo = xuLy(async (yeuCau) => { const r = await dichVu.khoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo, yeuCau.body); for (const id of (r.cacMaSuKien || [])) await phatLichTheoSuKien(id); return r; });
+exports.khoaCoSo = xuLy((yeuCau) =>
+  dichVu.khoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo, yeuCau.body));
 exports.moKhoaCoSo = xuLy((yeuCau) =>
   dichVu.moKhoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo));
 exports.lietKeCoSo = xuLy((yeuCau) => dichVu.lietKeCoSo(yeuCau.query));
@@ -68,15 +68,6 @@ exports.xuLyKhieuNai = xuLyBatDongBo(async (yeuCau, phanHoi) => {
 exports.lietKeDanhGia = xuLy((yeuCau) => dichVuDanhGia.lietKeDanhGiaQuanTri(yeuCau.query));
 exports.anHienDanhGia = xuLy((yeuCau) =>
   dichVuDanhGia.anHienDanhGia(layMaQuanTri(yeuCau), yeuCau.params.maDanhGia, yeuCau.body));
-
-// G7.12: quản lý báo cáo vi phạm và ẩn/bỏ ẩn sự kiện.
-exports.lietKeBaoCaoSuKien = xuLy((req) => dichVuSuKienAdmin.lietKeBaoCaoSuKien(req.query));
-exports.xuLyBaoCaoSuKien = xuLy((req) =>
-  dichVuSuKienAdmin.xuLyBaoCaoSuKien(layMaQuanTri(req), req.params.maBaoCao, req.body));
-exports.anSuKien = xuLy((req) =>
-  dichVuSuKienAdmin.anSuKien(layMaQuanTri(req), req.params.maSuKien, req.body));
-exports.boAnSuKien = xuLy((req) =>
-  dichVuSuKienAdmin.boAnSuKien(layMaQuanTri(req), req.params.maSuKien));
 
 // G8.5b: quản trị báo cáo và nội dung cộng đồng (API dùng tạm trước màn ADM G8.13).
 exports.lietKeBaoCaoCongDong = xuLy((req) => dichVuCongDong.lietKeBaoCao(req.query));

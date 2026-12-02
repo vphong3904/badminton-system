@@ -1,11 +1,15 @@
 const dichVu = require('../services/customerService');
 const dichVuKhieuNai = require('../services/complaintService');
+const dichVuCongDong = require('../services/communityModerationService');
 const xuLyBatDongBo = require('../utils/asyncHandler');
 const { thanhCong, daTao } = require('../utils/response');
 const { phatCapNhatDatSan, phatNhieuCapNhatDatSan } = require('../realtime/datSan');
 
 const xuLy = (hamXuLy, dinhDang = thanhCong) =>
   xuLyBatDongBo(async (yeuCau, phanHoi) => dinhDang(phanHoi, await hamXuLy(yeuCau)));
+
+// Khách báo cáo bài tìm người / đội nhóm (loaiDoiTuong = player_post | team).
+exports.baoCaoCongDong = xuLy((yeuCau) => dichVuCongDong.taoBaoCao(yeuCau.nguoiDung.maNguoiDung, yeuCau.body), daTao);
 
 exports.timCoSo = xuLy((yeuCau) => dichVu.timCoSo(yeuCau.query));
 exports.layDanhSachCoSo = xuLy(() => dichVu.layDanhSachCoSo());
@@ -19,7 +23,7 @@ exports.kiemTraTrong = xuLy((yeuCau) => dichVu.kiemTraTrong(yeuCau.params.maSan,
 exports.datLe = xuLy(async (yeuCau) => { const r = await dichVu.taoDatSan(yeuCau.nguoiDung.maNguoiDung, yeuCau.body); await phatNhieuCapNhatDatSan((r.cacDon || []).map(x => x.maDatSan)); return r; }, daTao);
 exports.datCoDinh = xuLy(async (yeuCau) => { const r = await dichVu.taoDatSan(yeuCau.nguoiDung.maNguoiDung, yeuCau.body, yeuCau.body.ngayKetThuc); await phatNhieuCapNhatDatSan((r.cacDon || []).map(x => x.maDatSan)); return r; }, daTao);
 exports.datNhieu = xuLy(async (yeuCau) => { const r = await dichVu.taoDatNhieuSan(yeuCau.nguoiDung.maNguoiDung, yeuCau.body); await phatNhieuCapNhatDatSan((r.cacDon || []).map(x => x.maDatSan)); return r; }, daTao);
-exports.lietKeDatSan = xuLy((yeuCau) => dichVu.lietKeDatSan(yeuCau.nguoiDung.maNguoiDung));
+exports.lietKeDatSan = xuLy((yeuCau) => dichVu.lietKeDatSan(yeuCau.nguoiDung.maNguoiDung, yeuCau.query.loc));
 exports.layHoaDonNhap = xuLy((yeuCau) =>
   dichVu.layHoaDonNhap(yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maDatSan));
 exports.huyDatSan = xuLy(async (yeuCau) => { const r = await dichVu.huyDatSan(yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maDatSan, yeuCau.body?.taiKhoanHoan ?? null); await phatCapNhatDatSan(yeuCau.params.maDatSan); return r; });

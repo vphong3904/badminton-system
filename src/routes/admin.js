@@ -36,11 +36,6 @@ dinhTuyen.get('/cong-dong/doi-nhom', kiemTraHopLe(kiemTraDuLieu.danhSachNoiDungC
 dinhTuyen.patch('/cong-dong/doi-nhom/:maDoiTuong/an', kiemTraHopLe(kiemTraDuLieu.maNoiDungCongDong), dieuKhien.anDoiNhomCongDong);
 dinhTuyen.patch('/cong-dong/doi-nhom/:maDoiTuong/bo-an', kiemTraHopLe(kiemTraDuLieu.boAnNoiDungCongDong), dieuKhien.boAnDoiNhomCongDong);
 dinhTuyen.delete('/cong-dong/doi-nhom/:maDoiTuong', kiemTraHopLe(kiemTraDuLieu.maNoiDungCongDong), dieuKhien.xoaDoiNhomCongDong);
-// G7.12: báo cáo vi phạm sự kiện + Admin ẩn/bỏ ẩn.
-dinhTuyen.get('/bao-cao', kiemTraHopLe(kiemTraDuLieu.danhSachBaoCaoSuKien), dieuKhien.lietKeBaoCaoSuKien);
-dinhTuyen.patch('/bao-cao/:maBaoCao/xu-ly', kiemTraHopLe(kiemTraDuLieu.xuLyBaoCaoSuKien), dieuKhien.xuLyBaoCaoSuKien);
-dinhTuyen.patch('/su-kien/:maSuKien/an', kiemTraHopLe(kiemTraDuLieu.anSuKien), dieuKhien.anSuKien);
-dinhTuyen.patch('/su-kien/:maSuKien/bo-an', kiemTraHopLe(kiemTraDuLieu.boAnSuKien), dieuKhien.boAnSuKien);
 // G5.4: nhận JSON hoặc multipart (field `anhBangChung`, ≤3 ảnh). multer chạy TRƯỚC zod để body multipart có dữ liệu;
 // lỗi dữ liệu thì xóa ảnh đã tải lên.
 dinhTuyen.patch('/khieu-nai/:maKhieuNai/xu-ly',
@@ -65,7 +60,7 @@ dinhTuyen.patch('/san/:maSan/mo', kiemTraHopLe(kiemTraDuLieu.maSan), dieuKhien.m
 dinhTuyen.delete('/san/:maSan', kiemTraHopLe(kiemTraDuLieu.dongXoaSan), dieuKhien.xoaSan);
 dinhTuyen.patch('/co-so/:maCoSo/dong', kiemTraHopLe(kiemTraDuLieu.dongXoaCoSo), dieuKhien.dongCoSo);
 dinhTuyen.patch('/co-so/:maCoSo/mo', kiemTraHopLe(kiemTraDuLieu.maCoSo), dieuKhien.moCoSo);
-// G7.9: khóa/mở khóa cơ sở trực tiếp; khóa sẽ hủy sự kiện sắp diễn ra và giải phóng sân.
+// Khóa/mở khóa cơ sở trực tiếp.
 dinhTuyen.patch('/co-so/:maCoSo/khoa', kiemTraHopLe(kiemTraDuLieu.khoaCoSo), dieuKhien.khoaCoSo);
 dinhTuyen.patch('/co-so/:maCoSo/mo-khoa', kiemTraHopLe(kiemTraDuLieu.moKhoaCoSo), dieuKhien.moKhoaCoSo);
 dinhTuyen.delete('/co-so/:maCoSo', kiemTraHopLe(kiemTraDuLieu.dongXoaCoSo), dieuKhien.xoaCoSo);

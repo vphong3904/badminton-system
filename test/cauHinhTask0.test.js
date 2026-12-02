@@ -14,7 +14,7 @@ const KHOA_MOI = [
   'confirm_urgent_minutes', 'urgent_threshold_minutes', 'reconcile_hold_minutes', 'topup_minutes', 'overpay_refund_hours',
   'refund_grace_hours', 'owner_cancel_reply_hours', 'noshow_wait_minutes', 'checkin_open_minutes',
   'incident_admin_minutes', 'complaint_days', 'owner_response_hours', 'strike_lock_count',
-  'abuse_threshold', 'abuse_window_hours', 'reschedule_min_hours', 'reschedule_max_count', 'reschedule_range_days',
+  'abuse_threshold', 'abuse_window_minutes', 'reschedule_min_hours', 'reschedule_max_count', 'reschedule_range_days',
 ];
 const giaTri = (sql, khoa) => sql.match(new RegExp(`\\('${khoa}',\\s*'([^']*)'`))?.[1];
 
@@ -46,6 +46,6 @@ test('Migration idempotent: INSERT IGNORE + kiểm cột trước khi ALTER', ()
 
 test('Giá trị đã chốt ở 0.8 (DECISIONS.md) khớp schema', () => {
   const CHOT = { reconcile_hold_minutes: '30', noshow_wait_minutes: '30', incident_admin_minutes: '30', abuse_threshold: '5',
-    abuse_window_hours: '24', reschedule_min_hours: '24', reschedule_max_count: '1', reschedule_range_days: '7', owner_cancel_reply_hours: '24' };
+    abuse_window_minutes: '30', reschedule_min_hours: '24', reschedule_max_count: '1', reschedule_range_days: '7', owner_cancel_reply_hours: '24' };
   for (const [khoa, v] of Object.entries(CHOT)) assert.equal(giaTri(schema, khoa), v, khoa);
 });

@@ -5,7 +5,6 @@ const { pool } = require('./config/db');
 const { batDauJob: batDauJobHoanThanhDon } = require('./jobs/hoanThanhDon');
 const { batDauJob: batDauJobHetHanGiuCho } = require('./jobs/hetHanGiuCho');
 const { batDauJob: batDauJobHanHoan } = require('./jobs/hanHoan');
-const { batDauJob: batDauJobSuKien } = require('./jobs/suKien');
 const { batDauJob: batDauJobKetThucBai } = require('./jobs/ketThucBaiTimNguoi');
 const { khoiTaoRealtime } = require('./realtime');
 
@@ -24,7 +23,7 @@ async function khoiDongServer() {
         const maychuHttp = http.createServer(ungDung);
         khoiTaoRealtime(maychuHttp);
         maychuHttp.listen(cauHinh.cong, '0.0.0.0', () => {
-            console.log(`🚀 API chạy tại port: htttp://localhost${cauHinh.cong}/api-docs`);
+            console.log(`🚀 API chạy tại port: http://localhost${cauHinh.cong}/api-docs`);
         });
 
         // Job nền: đơn confirmed đã qua giờ chơi → completed + nhắc khách đánh giá.
@@ -33,8 +32,6 @@ async function khoiDongServer() {
         batDauJobHetHanGiuCho();
         // Job nền: khoản hoàn tiền quá hạn → nhắc chủ sân, quá gia hạn → leo thang Admin.
         batDauJobHanHoan();
-        // Job sự kiện: đóng hạn đăng ký, đánh dấu finished, hết hạn phí và nhắc người tham gia.
-        batDauJobSuKien();
         // G8.3: tự kết thúc bài tìm người sau giờ chơi, mỗi 5 phút.
         batDauJobKetThucBai();
 

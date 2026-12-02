@@ -1,6 +1,6 @@
 const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
-const { phatChoPhong } = require('../realtime/phat');
+const { phatChoPhong, phatChoNguoiDung } = require('../realtime/phat');
 
 const CUA_SO_MS = 60_000;
 const GIOI_HAN_TIN = 20;
@@ -40,6 +40,36 @@ function kiemTraGioiHan(maNguoiDung) {
   muc.soTin += 1;
 }
 
+const DO_DAI_XEM_TRUOC = 80;
+
+// G18.B: báo `chat:co-tin-moi` tới user:{id} của mọi thành viên active TRỪ người gửi, để người đang ở danh sách
+// Trò chuyện / màn khác (chưa `chat:vao` phòng) vẫn nhận. Tên sự kiện riêng để người đang trong phòng không nhận đôi
+// (họ đã có `chat:tin-moi`). Gọi SAU commit; mọi lỗi chỉ ghi log, không làm hỏng việc gửi tin.
+async function baoTinMoiChoThanhVien(tin) {
+  try {
+    const [thanhVien] = await pool.query(
+      `SELECT MaNguoiDung AS maNguoiDung FROM ThanhVienPhong
+       WHERE MaPhong=? AND TrangThai='active' AND MaNguoiDung<>?`,
+      [tin.maPhong, tin.maNguoiGui]);
+    if (thanhVien.length === 0) return;
+    const [[phong]] = await pool.query(
+      `SELECT COALESCE(b.TieuDe, d.TenNhom, 'Cuộc trò chuyện') AS tieuDe
+       FROM PhongChat p
+       LEFT JOIN BaiTimNguoi b ON b.MaPhong=p.MaPhong
+       LEFT JOIN DoiNhom d ON d.MaPhong=p.MaPhong
+       WHERE p.MaPhong=?`, [tin.maPhong]);
+    const kyTu = Array.from(String(tin.noiDung ?? ''));
+    const noiDung = kyTu.length > DO_DAI_XEM_TRUOC ? `${kyTu.slice(0, DO_DAI_XEM_TRUOC).join('')}…` : kyTu.join('');
+    const duLieu = {
+      maPhong: tin.maPhong, maTin: tin.maTin, maNguoiGui: tin.maNguoiGui,
+      tenNguoiGui: tin.tenNguoiGui, tieuDe: phong?.tieuDe ?? 'Cuộc trò chuyện', noiDung,
+    };
+    for (const { maNguoiDung } of thanhVien) phatChoNguoiDung(maNguoiDung, 'chat:co-tin-moi', duLieu);
+  } catch (loi) {
+    console.error('[chat] báo tin mới cho thành viên lỗi:', loi.message);
+  }
+}
+
 async function guiTinNhan({ maPhong: maPhongRaw, maNguoiGui, noiDung }) {
   const maPhong = kiemTraMa(maPhongRaw);
   const nguoiGui = kiemTraMa(maNguoiGui, 'Mã người dùng');
@@ -67,6 +97,7 @@ async function guiTinNhan({ maPhong: maPhongRaw, maNguoiGui, noiDung }) {
        WHERE t.MaTin=?`, [ketQua.insertId]);
     await ketNoi.commit();
     phatChoPhong(maPhong, 'chat:tin-moi', tin);
+    await baoTinMoiChoThanhVien(tin);
     return tin;
   } catch (loi) {
     try { await ketNoi.rollback(); } catch {}
@@ -130,7 +161,9 @@ async function lietKePhongCuaToi(maNguoiDung) {
        p.TrangThai AS trangThaiPhong,
        (SELECT t.NoiDung FROM TinNhan t WHERE t.MaPhong=p.MaPhong ORDER BY t.MaTin DESC LIMIT 1) AS tinNhanCuoi,
        (SELECT t.NgayTao FROM TinNhan t WHERE t.MaPhong=p.MaPhong ORDER BY t.MaTin DESC LIMIT 1) AS ngayTinCuoi,
-       (SELECT COUNT(*) FROM ThanhVienPhong tv2 WHERE tv2.MaPhong=p.MaPhong AND tv2.TrangThai='active') AS soThanhVien
+       (SELECT COUNT(*) FROM ThanhVienPhong tv2 WHERE tv2.MaPhong=p.MaPhong AND tv2.TrangThai='active') AS soThanhVien,
+       (SELECT COUNT(*) FROM TinNhan tc WHERE tc.MaPhong=p.MaPhong AND tc.MaTin > tv.MaTinDaDoc
+          AND tc.NgayTao >= tv.NgayVao AND tc.MaNguoiGui <> tv.MaNguoiDung) AS soTinChuaDoc
      FROM ThanhVienPhong tv
      JOIN PhongChat p ON p.MaPhong=tv.MaPhong
      LEFT JOIN BaiTimNguoi b ON b.MaPhong=p.MaPhong
@@ -144,7 +177,39 @@ async function lietKePhongCuaToi(maNguoiDung) {
   return { phongChat: phong };
 }
 
+// Số tin chưa đọc của một người trong một phòng (G18): tin mới hơn mốc đã đọc, sau lúc vào phòng, không phải của mình.
+async function demTinChuaDoc(ketNoi, maPhong, maNguoiDung) {
+  const [[hang]] = await ketNoi.query(
+    `SELECT tv.MaTinDaDoc AS maTinDaDoc,
+       (SELECT COUNT(*) FROM TinNhan t WHERE t.MaPhong=tv.MaPhong AND t.MaTin > tv.MaTinDaDoc
+          AND t.NgayTao >= tv.NgayVao AND t.MaNguoiGui <> tv.MaNguoiDung) AS soTinChuaDoc
+     FROM ThanhVienPhong tv WHERE tv.MaPhong=? AND tv.MaNguoiDung=?`,
+    [maPhong, maNguoiDung]);
+  return { maTinDaDoc: Number(hang?.maTinDaDoc ?? 0), soTinChuaDoc: Number(hang?.soTinChuaDoc ?? 0) };
+}
+
+// Đánh dấu đã đọc đến `maTin` (không truyền = tin mới nhất của phòng). Không bao giờ lùi mốc đã đọc (G18).
+async function danhDauDaDoc(maNguoiDung, maPhongRaw, maTinRaw) {
+  const uid = kiemTraMa(maNguoiDung, 'Mã người dùng');
+  const maPhong = kiemTraMa(maPhongRaw);
+  const maTinYeuCau = maTinRaw == null || maTinRaw === '' ? null : kiemTraMa(maTinRaw, 'maTin');
+  await layQuyenPhong(pool, maPhong, uid);
+
+  const [[moiNhat]] = await pool.query('SELECT COALESCE(MAX(MaTin),0) AS maTin FROM TinNhan WHERE MaPhong=?', [maPhong]);
+  // Chặn đánh dấu vượt quá tin hiện có (tránh "đã đọc" trước cả tin chưa gửi).
+  const mucDich = maTinYeuCau == null ? Number(moiNhat.maTin) : Math.min(maTinYeuCau, Number(moiNhat.maTin));
+  await pool.query(
+    'UPDATE ThanhVienPhong SET MaTinDaDoc=GREATEST(MaTinDaDoc, ?) WHERE MaPhong=? AND MaNguoiDung=?',
+    [mucDich, maPhong, uid]);
+
+  const { maTinDaDoc, soTinChuaDoc } = await demTinChuaDoc(pool, maPhong, uid);
+  const ketQua = { maPhong, maTinDaDoc, soTinChuaDoc };
+  // Báo các thiết bị khác của cùng người này tự cập nhật badge.
+  phatChoNguoiDung(uid, 'chat:da-doc', ketQua);
+  return ketQua;
+}
+
 module.exports = {
-  guiTinNhan, lietKeTinNhan, lietKeThanhVien, lietKePhongCuaToi, kiemTraQuyenDoc,
+  danhDauDaDoc, demTinChuaDoc, guiTinNhan, lietKeTinNhan, lietKeThanhVien, lietKePhongCuaToi, kiemTraQuyenDoc,
   kiemTraMa, GIOI_HAN_TIN,
 };

@@ -129,7 +129,7 @@ test('Gửi đánh giá: bình luận để trống được lưu NULL', async (
 
 test('Gửi đánh giá: đơn chưa chơi xong hoặc chưa thanh toán bị từ chối (409)', async () => {
   for (const [trangThai, thongBao] of [
-    ['confirmed', /sau khi check-in hoặc chơi xong/],
+    ['confirmed', /sau khi check-in/],
     ['pending_payment', /chưa thanh toán/],
     ['cancelled', /đã huỷ/],
     ['expired', /hết hạn/],
@@ -138,6 +138,21 @@ test('Gửi đánh giá: đơn chưa chơi xong hoặc chưa thanh toán bị t�
     trangThaiGia.don.trangThai = trangThai;
     await tuChoi(thongBao, 409, 'BOOKING_NOT_COMPLETED');
   }
+});
+
+test('Gửi đánh giá G16: đơn hoàn thành nhưng khách không check-in (KhongDenSan=1) bị từ chối 409 NO_SHOW', async () => {
+  datLai();
+  trangThaiGia.don.trangThai = 'completed';
+  trangThaiGia.don.khongDenSan = 1;
+  await tuChoi(/không đến sân/, 409, 'NO_SHOW');
+  assert.equal(daGhiDanhGia(), false);
+});
+
+test('Gửi đánh giá G16: đơn hoàn thành, khách đã check-in (KhongDenSan=0) vẫn đánh giá được', async () => {
+  datLai();
+  trangThaiGia.don.khongDenSan = 0;
+  const ketQua = await dichVu.guiDanhGia(7, 5, { soSao: 4, noiDung: 'Ok' });
+  assert.equal(ketQua.maDanhGia, 77);
 });
 
 test('Gửi đánh giá: có hoá đơn nhưng thanh toán chưa success bị từ chối', async () => {

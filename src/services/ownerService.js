@@ -637,12 +637,10 @@ async function lietKeKhoaSan(maChuSan, boLoc) {
       CONCAT(DATE_FORMAT(k.NgayKhoa, '%Y-%m-%d'), ' ', TIME_FORMAT(k.GioBatDau, '%H:%i')) AS thoiGianBatDau,
       CONCAT(DATE_FORMAT(k.NgayKhoa, '%Y-%m-%d'), ' ', TIME_FORMAT(k.GioKetThuc, '%H:%i')) AS thoiGianKetThuc,
       k.LyDo AS lyDo,
-      -- loai: 'su-kien' (sân được giữ cho sự kiện → lịch tô màu tím, chú thích "Sự kiện", không xoá tay được) | 'thu-cong'
-      IF(k.MaSuKien IS NULL, 'thu-cong', 'su-kien') AS loai,
-      k.MaSuKien AS maSuKien, sk.TieuDe AS tieuDeSuKien, s.MaCoSo AS maCoSo
+      'thu-cong' AS loai,
+      s.MaCoSo AS maCoSo
     FROM KhoaSan k JOIN San s ON s.MaSan=k.MaSan
       JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
-      LEFT JOIN SuKien sk ON sk.MaSuKien=k.MaSuKien
     WHERE cs.MaChuSan=? AND ${SAN_CHUA_XOA('s')}`;
   if (boLoc.maCoSo) {
     truyVan += ' AND s.MaCoSo=?';
@@ -667,16 +665,13 @@ async function lietKeKhoaSan(maChuSan, boLoc) {
 async function xoaKhoaSan(maChuSan, maKhoa) {
   return thucHienGiaoDich(async (ketNoi) => {
     const [[khoa]] = await ketNoi.query(
-      `SELECT k.MaKhoa AS maKhoa, k.MaSuKien AS maSuKien
+      `SELECT k.MaKhoa AS maKhoa
        FROM KhoaSan k JOIN San s ON s.MaSan=k.MaSan
          JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
        WHERE k.MaKhoa=? AND cs.MaChuSan=? FOR UPDATE`,
       [maKhoa, maChuSan]);
     if (!khoa) throw AppError.khongTimThay('Không tìm thấy khóa giờ');
-    if (khoa.maSuKien !== null) {
-      throw AppError.biTrung('Đây là khung giờ được giữ cho sự kiện. Hãy chỉnh sửa hoặc hủy sự kiện để giải phóng sân.', 'EVENT_LOCK_PROTECTED');
-    }
-    await ketNoi.query('DELETE FROM KhoaSan WHERE MaKhoa=? AND MaSuKien IS NULL', [maKhoa]);
+    await ketNoi.query('DELETE FROM KhoaSan WHERE MaKhoa=?', [maKhoa]);
   });
 }
 

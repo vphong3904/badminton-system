@@ -7,5 +7,6 @@ dinhTuyen.get('/', dieuKhien.lietKePhongCuaToi);
 dinhTuyen.get('/:maPhong/tin-nhan', dieuKhien.lietKeTinNhan);
 dinhTuyen.post('/:maPhong/tin-nhan', dieuKhien.guiTinNhan);
 dinhTuyen.get('/:maPhong/thanh-vien', dieuKhien.lietKeThanhVien);
+dinhTuyen.post('/:maPhong/da-doc', dieuKhien.danhDauDaDoc);
 
 module.exports = dinhTuyen;

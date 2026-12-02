@@ -10,7 +10,10 @@ const { layCauHinhSo } = require('./cauHinhService');
 const TOI_DA_CHUNG_TU_MOI_DON = 5;
 const PHUT_XAC_NHAN_MAC_DINH = 30;
 const PHUT_XAC_NHAN_GAP_MAC_DINH = 15;
-const NGUONG_GAP_MAC_DINH = 60;
+// G11.J: 3 mức hạn duyệt (tính từ lúc gửi ảnh đến giờ chơi sớm nhất): > 24h → 2 giờ; 2–24h → 30 phút; < 2h → 15 phút.
+const NGUONG_GAP_MAC_DINH = 120;
+const NGUONG_DAI_MAC_DINH = 1440;
+const PHUT_XAC_NHAN_DAI_MAC_DINH = 120;
 
 // SHA-256 nội dung ảnh (ảnh ≤ 5MB nên đọc cả file là đủ).
 async function bamTep(duongDanTep) {
@@ -62,30 +65,41 @@ async function tinhPhutXacNhan(ketNoi, cungDot) {
      FROM DatSan d JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
      WHERE ${cungDot.sql.replace(/\b(MaLichCoDinh|MaNhomDat|MaDatSan)\b/g, 'd.$1')} AND d.TrangThai='pending_payment'`,
     cungDot.thamSo);
-  const { datGap: gap, soPhutXacNhan: phut } = danhGiaDatGap(dong?.conPhut, await docCauHinhDatGap(ketNoi));
+  const { datGap: gap, soPhutXacNhan: phut, mucHan } = danhGiaDatGap(dong?.conPhut, await docCauHinhDatGap(ketNoi));
   return {
-    phut, gap: !!gap,
+    phut, gap: !!gap, mucHan,
     gioChoiSom: dong?.gioChoiSom ?? null, gioMoCua: dong?.gioMoCua ?? null, gioDongCua: dong?.gioDongCua ?? null,
   };
 }
 
-// Đặt gấp (một nguồn duy nhất cho hạn xác nhận lẫn cờ `datGap` trả cho app): số phút từ MỐC TÍNH (lúc gửi ảnh đầu tiên
-// của lượt đang chờ duyệt, hoặc BÂY GIỜ nếu chưa gửi ảnh) đến giờ chơi sớm nhất của đợt < urgent_threshold_minutes (60).
-// Giống tinhPhutXacNhan: số phút ÂM (đã quá giờ chơi) vẫn tính là gấp.
+// G11.J — 3 mức hạn duyệt (một nguồn duy nhất cho hạn xác nhận lẫn các cờ `datGap`/`mucHanDuyet` trả cho app): số phút từ MỐC TÍNH
+// (lúc gửi ảnh đầu tiên của lượt đang chờ duyệt, hoặc BÂY GIỜ nếu chưa gửi ảnh) đến giờ chơi sớm nhất của đợt:
+//   < urgent_threshold_minutes (120)           → mức 'gap' : confirm_urgent_minutes (15')
+//   > confirm_long_threshold_minutes (1440)    → mức 'dai' : confirm_long_minutes (120')
+//   còn lại (120..1440)                        → mức 'vua' : confirm_minutes (30')
+// Số phút ÂM (đã quá giờ chơi) vẫn tính là gấp.
 async function docCauHinhDatGap(ketNoi) {
+  const phutThuong = await layCauHinhSo(ketNoi, 'confirm_minutes', PHUT_XAC_NHAN_MAC_DINH);
+  const phutGap = await layCauHinhSo(ketNoi, 'confirm_urgent_minutes', PHUT_XAC_NHAN_GAP_MAC_DINH);
   return {
     nguong: await layCauHinhSo(ketNoi, 'urgent_threshold_minutes', NGUONG_GAP_MAC_DINH),
-    phutGap: await layCauHinhSo(ketNoi, 'confirm_urgent_minutes', PHUT_XAC_NHAN_GAP_MAC_DINH),
-    phutThuong: await layCauHinhSo(ketNoi, 'confirm_minutes', PHUT_XAC_NHAN_MAC_DINH),
+    nguongDai: await layCauHinhSo(ketNoi, 'confirm_long_threshold_minutes', NGUONG_DAI_MAC_DINH),
+    phutGap, phutThuong,
+    phutDai: await layCauHinhSo(ketNoi, 'confirm_long_minutes', PHUT_XAC_NHAN_DAI_MAC_DINH),
   };
 }
 
-// Hàm thuần. `phutDenGioChoi` null/undefined (không có buổi chờ trả) → không gấp. Trả { datGap, soPhutXacNhan }.
-function danhGiaDatGap(phutDenGioChoi, cauHinh) {
+// Hàm thuần. `phutDenGioChoi` null/undefined (không có buổi chờ trả) → không gấp, mức 'vua'.
+// Trả { datGap, mucHan:'gap'|'vua'|'dai', soPhutXacNhan }.
+function tinhMucHanDuyet(phutDenGioChoi, cauHinh) {
   const coSo = phutDenGioChoi !== null && phutDenGioChoi !== undefined;
-  const datGap = coSo && Number(phutDenGioChoi) < cauHinh.nguong;
-  return { datGap, soPhutXacNhan: datGap ? cauHinh.phutGap : cauHinh.phutThuong };
+  if (!coSo) return { datGap: false, mucHan: 'vua', soPhutXacNhan: cauHinh.phutThuong };
+  const phut = Number(phutDenGioChoi);
+  if (phut < cauHinh.nguong) return { datGap: true, mucHan: 'gap', soPhutXacNhan: cauHinh.phutGap };
+  if (phut > cauHinh.nguongDai) return { datGap: false, mucHan: 'dai', soPhutXacNhan: cauHinh.phutDai };
+  return { datGap: false, mucHan: 'vua', soPhutXacNhan: cauHinh.phutThuong };
 }
+const danhGiaDatGap = tinhMucHanDuyet; // tên cũ, giữ để các chỗ gọi không vỡ
 
 // Hai đoạn SQL dùng để lấy `phutDenGioChoiLucGui` ở danh sách đơn của khách / hoá đơn nháp (bí danh d = DatSan, t = ThanhToan).
 // Giờ chơi sớm nhất của ĐỢT thanh toán còn buổi pending_payment (cùng điều kiện đợt như paymentService.dieuKienCungDot).
@@ -110,11 +124,11 @@ function sqlPhutDenGioChoiLucGui(d = 'd', t = 't') {
     THEN TIMESTAMPDIFF(MINUTE, ${sqlMocTinhDatGap(t)}, ${sqlGioChoiSomCuaDot(d)}) END`;
 }
 
-// G9.C3: HanXacNhan = LEAST(base, giờ bắt đầu chơi sớm nhất của đợt).
-//   base = lúc gửi ảnh + phút xác nhận (30; đặt gấp 15);
-//   gửi ảnh NGOÀI giờ mở cửa (CoSo.GioMoCua/GioDongCua) thì base tính từ LÚC MỞ CỬA kế tiếp
-//   (trước giờ mở → hôm nay; từ giờ đóng cửa trở đi → ngày mai). Giờ so sánh là NOW() của MySQL (+07:00).
-// Trả { han: 'YYYY-MM-DD HH:mm:ss', phut, gap, ngoaiGioMoCua }.
+// HanXacNhan = LEAST(base, giờ bắt đầu chơi sớm nhất của đợt). Giờ so sánh là NOW() của MySQL (+07:00).
+//   ĐẶT SÂN (G11.J, Q17): base = NGAY lúc gửi ảnh + mức (2h/30'/15') — gọi KHÔNG truyền gioMoCua/gioDongCua nên không lùi theo giờ mở cửa.
+//   SỰ KIỆN (giữ luật G9.C3): có truyền gioMoCua/gioDongCua → gửi ảnh NGOÀI giờ mở cửa thì base tính từ LÚC MỞ CỬA kế tiếp
+//   (trước giờ mở → hôm nay; từ giờ đóng cửa trở đi → ngày mai).
+// Trả { han: 'YYYY-MM-DD HH:mm:ss', ngoaiGioMoCua }.
 async function tinhHanTuThongSo(ketNoi, { phut, gioChoiSom, gioMoCua, gioDongCua }) {
   let han;
   let ngoaiGioMoCua = false;
@@ -141,22 +155,10 @@ async function tinhHanTuThongSo(ketNoi, { phut, gioChoiSom, gioMoCua, gioDongCua
 }
 
 async function tinhHanXacNhan(ketNoi, cungDot) {
-  const { phut, gap, gioChoiSom, gioMoCua, gioDongCua } = await tinhPhutXacNhan(ketNoi, cungDot);
-  const { han, ngoaiGioMoCua } = await tinhHanTuThongSo(ketNoi, { phut, gioChoiSom, gioMoCua, gioDongCua });
-  return { han, phut, gap, ngoaiGioMoCua };
-}
-
-// Sự kiện có phí dùng CÙNG quy tắc hạn xác nhận với đặt sân: base = gửi ảnh + confirm_minutes (gấp: confirm_urgent_minutes),
-// tính từ giờ mở cửa kế tiếp nếu gửi ngoài giờ, và không vượt quá giờ bắt đầu sự kiện.
-async function tinhHanXacNhanSuKien(ketNoi, maSuKien) {
-  const [[sk]] = await ketNoi.query(
-    `SELECT TIMESTAMP(sk.NgaySuKien, sk.GioBatDau) AS gioChoiSom, cs.GioMoCua AS gioMoCua, cs.GioDongCua AS gioDongCua,
-       TIMESTAMPDIFF(MINUTE, NOW(), TIMESTAMP(sk.NgaySuKien, sk.GioBatDau)) AS conPhut
-     FROM SuKien sk JOIN CoSo cs ON cs.MaCoSo = sk.MaCoSo WHERE sk.MaSuKien = ?`, [maSuKien]);
-  const { datGap: gap, soPhutXacNhan: phut } = danhGiaDatGap(sk?.conPhut, await docCauHinhDatGap(ketNoi));
-  const { han, ngoaiGioMoCua } = await tinhHanTuThongSo(ketNoi, {
-    phut, gioChoiSom: sk?.gioChoiSom ?? null, gioMoCua: sk?.gioMoCua ?? null, gioDongCua: sk?.gioDongCua ?? null });
-  return { han, phut, gap: !!gap, ngoaiGioMoCua };
+  const { phut, gap, mucHan, gioChoiSom } = await tinhPhutXacNhan(ketNoi, cungDot);
+  // G11.J (Q17): không truyền giờ mở/đóng cửa → hạn luôn đếm thẳng từ lúc gửi ảnh.
+  const { han, ngoaiGioMoCua } = await tinhHanTuThongSo(ketNoi, { phut, gioChoiSom, gioMoCua: null, gioDongCua: null });
+  return { han, phut, gap, mucHan, ngoaiGioMoCua };
 }
 
 async function demChungTu(ketNoi, maThanhToan) {
@@ -254,9 +256,9 @@ module.exports = {
   tinhPhutXacNhan,
   docCauHinhDatGap,
   danhGiaDatGap,
+  tinhMucHanDuyet,
   sqlPhutDenGioChoiLucGui,
   tinhHanXacNhan,
-  tinhHanXacNhanSuKien,
   demChungTu,
   themChungTu,
   chotKetQuaChungTu,

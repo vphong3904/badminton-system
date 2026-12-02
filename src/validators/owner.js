@@ -206,12 +206,12 @@ exports.xoaPhanHoiDanhGia = { params: z.object({ maDanhGia: maSo }) };
 exports.danhSachKhieuNai = {
   query: z.object({ trangThai: z.enum(['pending', 'upheld', 'rejected', 'all']).default('all') }),
 };
-// G9.C9: body là multipart (text field `noiDung`; ảnh `anhBangChung` 1–3 do multer + service kiểm).
+// Body là multipart (text field `noiDung` 10–3000 ký tự; ảnh `anhBangChung` 0–5 do multer + service kiểm).
 exports.khangNghiKhieuNai = {
   params: z.object({ maKhieuNai: maSo }),
   body: z.object({
     noiDung: z.string({ error: 'Vui lòng nhập nội dung kháng nghị.' }).trim()
-      .min(10, 'Nội dung kháng nghị tối thiểu 10 ký tự.').max(1000, 'Nội dung kháng nghị tối đa 1000 ký tự.'),
+      .min(10, 'Nội dung kháng nghị tối thiểu 10 ký tự.').max(3000, 'Nội dung kháng nghị tối đa 3000 ký tự.'),
   }),
 };
 exports.phanHoiKhieuNai = {

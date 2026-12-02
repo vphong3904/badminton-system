@@ -24,3 +24,8 @@ exports.lietKeThanhVien = xuLyBatDongBo(async (yeuCau, phanHoi) => {
 exports.lietKePhongCuaToi = xuLyBatDongBo(async (yeuCau, phanHoi) => {
   thanhCong(phanHoi, await dichVu.lietKePhongCuaToi(yeuCau.nguoiDung.maNguoiDung));
 });
+
+exports.danhDauDaDoc = xuLyBatDongBo(async (yeuCau, phanHoi) => {
+  thanhCong(phanHoi, await dichVu.danhDauDaDoc(
+    yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maPhong, yeuCau.body?.maTin));
+});

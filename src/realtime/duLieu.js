@@ -1,6 +1,6 @@
 // Tín hiệu \"dữ liệu đã đổi\" dùng chung cho cả dự án: `du-lieu:doi` { loai, ...ma, luc }.
 // Client chỉ coi là tín hiệu → tải lại bằng REST (REST + DB vẫn là nguồn sự thật, không gửi tiền/chứng từ).
-// loai: su-kien · dang-ky-su-kien · lich · co-so · danh-gia · khieu-nai · hoan-tien · dat-san · yeu-thich
+// loai: lich · co-so · danh-gia · khieu-nai · hoan-tien · dat-san · yeu-thich
 const { pool } = require('../config/db');
 const { phatNhieuPhong, tenPhongNguoiDung, PHONG_CHUNG, PHONG_ADMIN } = require('./phat');
 
@@ -12,30 +12,6 @@ function phatDuLieuDoi(loai, duLieu = {}, { nguoiNhan = [], chung = false, admin
   if (admin) cacPhong.add(PHONG_ADMIN);
   if (cacPhong.size === 0) return;
   phatNhieuPhong([...cacPhong], 'du-lieu:doi', { loai, ...duLieu, luc: new Date().toISOString() });
-}
-
-// Đăng ký sự kiện đổi (đăng ký / rút / duyệt / từ chối / loại / thanh toán / hoàn phí):
-// báo cho khách đã đăng ký + chủ sân của sự kiện; số chỗ còn lại thì phát chung ở loai `su-kien`.
-async function phatDangKySuKienDoi(maDangKy) {
-  try {
-    const [[dong]] = await pool.query(
-      `SELECT dk.MaKhachHang AS maKhachHang, sk.MaChuSan AS maChuSan, sk.MaSuKien AS maSuKien, sk.MaCoSo AS maCoSo
-       FROM DangKySuKien dk JOIN SuKien sk ON sk.MaSuKien=dk.MaSuKien WHERE dk.MaDangKy=?`, [maDangKy]);
-    if (!dong) return;
-    phatDuLieuDoi('dang-ky-su-kien', { maSuKien: dong.maSuKien, maDangKy: Number(maDangKy), maCoSo: dong.maCoSo },
-      { nguoiNhan: [dong.maKhachHang, dong.maChuSan] });
-    phatDuLieuDoi('su-kien', { maSuKien: dong.maSuKien, maCoSo: dong.maCoSo }, { chung: true });
-  } catch (loi) { console.error('[realtime] Không phát được đăng ký sự kiện:', loi.message); }
-}
-
-// Khách vừa đăng ký một sự kiện mới (chưa có maDangKy trong URL): báo chủ sân + phát chung số chỗ.
-async function phatSuKienDoi(maSuKien) {
-  try {
-    const [[sk]] = await pool.query('SELECT MaChuSan AS maChuSan, MaCoSo AS maCoSo FROM SuKien WHERE MaSuKien=?', [maSuKien]);
-    if (!sk) return;
-    phatDuLieuDoi('dang-ky-su-kien', { maSuKien: Number(maSuKien), maCoSo: sk.maCoSo }, { nguoiNhan: [sk.maChuSan] });
-    phatDuLieuDoi('su-kien', { maSuKien: Number(maSuKien), maCoSo: sk.maCoSo }, { chung: true });
-  } catch (loi) { console.error('[realtime] Không phát được sự kiện:', loi.message); }
 }
 
 // Khiếu nại / kháng nghị đổi: báo khách + chủ sân + Admin, kèm cập nhật đơn.
@@ -69,4 +45,4 @@ async function phatDanhGiaDoi(maDanhGia) {
   } catch (loi) { console.error('[realtime] Không phát được đánh giá:', loi.message); }
 }
 
-module.exports = { phatDuLieuDoi, phatDangKySuKienDoi, phatSuKienDoi, phatKhieuNaiDoi, phatDanhGiaDoi };
+module.exports = { phatDuLieuDoi, phatKhieuNaiDoi, phatDanhGiaDoi };
