@@ -1,5 +1,6 @@
 const { pool, thucHienGiaoDich } = require('../config/db');
-const { guiThongBao, guiChoQuanTri } = require('../services/notificationService');
+const { guiThongBao, guiChoQuanTri, dinhDangTien } = require('../services/notificationService');
+const { LY_DO_HUY_QUA_HAN_DUYET } = require('../utils/trangThaiDon');
 const { layCauHinhSo, layCauHinhDanhSach } = require('../services/cauHinhService');
 const { chonMocNhac } = require('../utils/mocNhac');
 const cauHinh = require('../config/env');
@@ -42,10 +43,10 @@ async function chayMotLan() {
 
       const [ketQua] = dot.maLichCoDinh
         ? await ketNoi.query(
-          `UPDATE DatSan SET TrangThai='expired', NguoiHuy='system', LyDoHuy='Het han giu cho', NgayHuy=NOW()
+          `UPDATE DatSan SET TrangThai='expired', NguoiHuy='system', LyDoHuy='Het han thanh toan', NgayHuy=NOW()
            WHERE MaLichCoDinh=? AND TrangThai='pending_payment'`, [dot.maLichCoDinh])
         : await ketNoi.query(
-          `UPDATE DatSan SET TrangThai='expired', NguoiHuy='system', LyDoHuy='Het han giu cho', NgayHuy=NOW()
+          `UPDATE DatSan SET TrangThai='expired', NguoiHuy='system', LyDoHuy='Het han thanh toan', NgayHuy=NOW()
            WHERE COALESCE(MaNhomDat, MaDatSan)=? AND MaLichCoDinh IS NULL AND TrangThai='pending_payment'`,
           [dot.maNhomDat ?? dot.maDatSan]);
       await ketNoi.query(
@@ -71,10 +72,9 @@ async function chayMotLan() {
 
 // G6.1: nhắc SẮP hết hạn (mỗi mốc hạn chỉ nhắc 1 lần nhờ KhoaChongTrung có kèm mốc hạn; hạn đổi → nhắc lại).
 //  - Khách: còn ≤ hold_reminder_minutes là hết HetHanGiuCho (chưa gửi ảnh chuyển khoản).
-//  - Chủ sân: nhắc theo mốc confirm_reminder_steps (20/10/5) trước HanXacNhan (khách đã gửi ảnh, chờ xác nhận); quá hạn → báo Admin (G9.C4).
+//  - Chủ sân: nhắc theo mốc confirm_reminder_steps (60/30/20/10/5, G11.J1) trước HanXacNhan (khách đã gửi ảnh, chờ xác nhận).
 async function nhacSapHetHan() {
   const phutGiu = await layCauHinhSo(pool, 'hold_reminder_minutes', 5);
-  const phutXacNhan = await layCauHinhSo(pool, 'confirm_reminder_minutes', 5);
   let soThongBao = 0;
 
   const [cacGiuCho] = await pool.query(
@@ -95,10 +95,10 @@ async function nhacSapHetHan() {
     soThongBao += 1;
   }
 
-  // G9.C4: nhắc chủ sân theo MỐC (confirm_reminder_steps, mặc định 20/10/5; thường 20/10/5, đặt gấp chỉ còn 10/5 vì
-  // mốc lớn hơn tổng hạn bị bỏ). Mỗi lượt chọn mốc nhỏ nhất s thoả conPhut <= s; chống trùng bằng KhoaChongTrung
-  // '<loai>:<maThanhToan>:<s>'. Quá hạn duyệt: sân VẪN GIỮ (không tự nhả, không tự duyệt), chỉ báo Admin.
-  const cacMocXacNhan = await layCauHinhDanhSach(pool, 'confirm_reminder_steps', [20, 10, 5]);
+  // G9.C4 + G11.J1/J5: nhắc chủ sân theo MỐC (confirm_reminder_steps, mặc định 60/30/20/10/5; mức dài 2 giờ đủ 5 mốc,
+  // mức giữa 30' còn 20/10/5, mức gấp 15' còn 10/5 vì mốc lớn hơn hoặc bằng tổng hạn bị bỏ). Mỗi lượt chọn mốc nhỏ nhất s thoả conPhut <= s; chống trùng bằng KhoaChongTrung
+  // '<loai>:<maThanhToan>:<s>'. Quá hạn duyệt: huyDonQuaHanDuyet (G11.J4) tự hủy đơn, nhả sân, chủ sân phải hoàn 100%.
+  const cacMocXacNhan = await layCauHinhDanhSach(pool, 'confirm_reminder_steps', [60, 30, 20, 10, 5]);
   const [cacXacNhan] = await pool.query(
     `SELECT t.MaThanhToan AS maThanhToan, d.MaDatSan AS maDatSan, d.MaDon AS maDon, d.TenKhach AS tenKhach,
        cs.MaChuSan AS maChuSan, cs.TenCoSo AS tenCoSo,
@@ -114,38 +114,106 @@ async function nhacSapHetHan() {
     await guiThongBao(pool, {
       maNguoiDung: x.maChuSan, loai: 'confirm_expiring',
       tieuDe: 'Sắp hết hạn xác nhận thanh toán',
-      noiDung: `Đơn ${x.maDon} của ${x.tenKhach} tại ${x.tenCoSo} còn khoảng ${x.conPhut} phút để xác nhận hoặc từ chối thanh toán. Quá hạn khách có thể khiếu nại chậm duyệt.`,
+      noiDung: `Đơn ${x.maDon} của ${x.tenKhach} tại ${x.tenCoSo} còn khoảng ${x.conPhut} phút để xác nhận hoặc từ chối thanh toán. `
+        + 'Quá hạn đơn sẽ tự hủy và bạn phải hoàn 100% cho khách.',
       loaiThamChieu: 'payment', maThamChieu: x.maDatSan, khoa: `confirm_expiring:${x.maThanhToan}:${moc}`,
     });
     soThongBao += 1;
   }
 
-  // Quá hạn duyệt (chỉ xét các khoản quá hạn trong 24 giờ gần đây để không báo dồn dữ liệu cũ; đơn qua giờ chơi do G9.C6 chốt).
-  // Đơn gấp (từ lúc gửi ảnh đến buổi sớm nhất còn < urgent_threshold_minutes) báo Admin ngay khi quá hạn.
-  const nguongGap = await layCauHinhSo(pool, 'urgent_threshold_minutes', 60);
-  const [cacQuaHan] = await pool.query(
-    `SELECT t.MaThanhToan AS maThanhToan, d.MaDatSan AS maDatSan, d.MaDon AS maDon, d.TenKhach AS tenKhach,
-       cs.TenCoSo AS tenCoSo,
-       TIMESTAMPDIFF(MINUTE, t.NgayGuiAnh, (
-         SELECT MIN(TIMESTAMP(x.NgayChoi, x.GioBatDau)) FROM DatSan x
-         WHERE x.TrangThai IN ('pending_payment','confirmed') AND IF(d.MaLichCoDinh IS NULL,
-           COALESCE(x.MaNhomDat, x.MaDatSan)=COALESCE(d.MaNhomDat, d.MaDatSan), x.MaLichCoDinh=d.MaLichCoDinh)
-       )) AS phutDenGioChoi
-     FROM ThanhToan t JOIN DatSan d ON d.MaDatSan=t.MaDatSan
-       JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
-     WHERE t.TrangThai='confirming' AND t.HanXacNhan <= NOW() AND t.HanXacNhan > NOW() - INTERVAL 24 HOUR LIMIT 200`);
-  for (const x of cacQuaHan) {
-    const gap = x.phutDenGioChoi !== null && x.phutDenGioChoi !== undefined && Number(x.phutDenGioChoi) < nguongGap;
-    await guiChoQuanTri(pool, {
-      loai: 'system',
-      tieuDe: gap ? 'Đơn GẤP quá hạn duyệt thanh toán' : 'Đơn quá hạn duyệt thanh toán',
-      noiDung: `Đơn ${x.maDon} của ${x.tenKhach} tại ${x.tenCoSo} đã quá hạn xác nhận thanh toán${gap ? ' (đặt gấp, khách sắp tới giờ chơi)' : ''}. `
-        + 'Sân vẫn được giữ, hệ thống không tự duyệt - vui lòng liên hệ chủ sân hoặc xử lý trực tiếp.',
-      loaiThamChieu: 'payment', maThamChieu: x.maDatSan, khoa: `confirm_overdue:${x.maThanhToan}`,
-    });
-    soThongBao += 1;
-  }
+  // G11.J4/J5: bỏ nhánh "quá hạn duyệt → báo Admin, sân vẫn giữ". Quá hạn nay do huyDonQuaHanDuyet tự hủy đơn + báo chủ sân/khách.
   return { soThongBao };
+}
+
+// G11.J4 (thay G9.C3/C4 phần "quá hạn duyệt: sân vẫn giữ"): chủ sân không duyệt kịp `ThanhToan.HanXacNhan` → hệ thống TỰ HỦY.
+//  - Chọn ThanhToan `confirming` có HanXacNhan <= NOW() (giờ DB). Mỗi đợt xử lý trong 1 giao dịch, khóa ThanhToan rồi DatSan cùng đợt,
+//    KIỂM LẠI sau khi khóa: chủ sân/Admin vừa duyệt hoặc từ chối (không còn `confirming`) hay khách vừa check-in (CheckIn của đợt;
+//    check-in sẽ tự xác nhận đơn) thì bỏ qua, không hủy. Idempotent: chạy lại không thấy đợt đã chuyển `late_payment`.
+//  - Kết quả: DatSan còn `pending_payment` của đợt → `cancelled` (NguoiHuy='system', LyDoHuy='Qua han duyet', NgayHuy=NOW(), HetHanGiuCho=NULL
+//    → slot nhả vì chỉ pending_payment/confirmed/checked_in là bận); LichCoDinh → `cancelled`; ThanhToan → `late_payment` (giữ ảnh,
+//    LyDoLoi='Chu san khong duyet kip han'); HoanTien 100% loại `owner_cancel` (hạn refund_deadline_minutes_owner_cancel = 30', Q18),
+//    số tiền = ThanhToan.SoTien (tổng khách đã chuyển của đợt); ảnh chứng từ khách gửi được giữ nguyên làm bằng chứng.
+//  - Thông báo (J5c/d) + nhật ký `tu_huy_qua_han_duyet` trong cùng giao dịch; realtime phát sau commit.
+//  - chotDonQuaGioChoi giữ làm lưới an toàn (đơn đã cancelled không còn là pending_payment nên bị bỏ qua).
+async function huyDonQuaHanDuyet() {
+  const ketQua = await thucHienGiaoDich(async (ketNoi) => {
+    const [cacUngVien] = await ketNoi.query(
+      `SELECT t.MaThanhToan AS maThanhToan FROM ThanhToan t JOIN DatSan d ON d.MaDatSan=t.MaDatSan
+       WHERE t.TrangThai='confirming' AND d.TrangThai='pending_payment' AND t.HanXacNhan IS NOT NULL AND t.HanXacNhan <= NOW()
+       ORDER BY t.MaThanhToan LIMIT ?`, [SO_DOT_TOI_DA_MOI_LAN]);
+    const cacMaDatSan = [];
+    let soDot = 0;
+    for (const { maThanhToan } of cacUngVien) {
+      // Khóa ThanhToan trước, rồi các DatSan cùng đợt (cùng thứ tự với duyệt/từ chối/check-in để không deadlock).
+      const [[tt]] = await ketNoi.query(
+        `SELECT t.TrangThai AS trangThai, t.SoTien AS soTien, (t.HanXacNhan <= NOW()) AS daQuaHan,
+           d.MaDatSan AS maDatSan, d.MaDon AS maDon, d.MaKhachHang AS maKhachHang, d.MaLichCoDinh AS maLichCoDinh,
+           d.MaNhomDat AS maNhomDat, cs.MaChuSan AS maChuSan, cs.TenCoSo AS tenCoSo
+         FROM ThanhToan t JOIN DatSan d ON d.MaDatSan=t.MaDatSan
+           JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
+         WHERE t.MaThanhToan=? FOR UPDATE`, [maThanhToan]);
+      if (!tt || tt.trangThai !== 'confirming' || !Number(tt.daQuaHan)) continue;
+      const cungDot = tt.maLichCoDinh
+        ? { sql: 'MaLichCoDinh=?', thamSo: [tt.maLichCoDinh] }
+        : { sql: 'MaLichCoDinh IS NULL AND COALESCE(MaNhomDat, MaDatSan)=?', thamSo: [tt.maNhomDat ?? tt.maDatSan] };
+      const [cacDon] = await ketNoi.query(
+        `SELECT MaDatSan AS maDatSan, TrangThai AS trangThai FROM DatSan WHERE ${cungDot.sql} FOR UPDATE`, cungDot.thamSo);
+      if (cacDon.some((don) => don.trangThai !== 'pending_payment' && don.trangThai !== 'cancelled' && don.trangThai !== 'expired')) continue; // đã có buổi xác nhận/check-in → không đụng
+      if (!cacDon.some((don) => don.trangThai === 'pending_payment')) continue;
+      const [[daCheckIn]] = await ketNoi.query(
+        `SELECT COUNT(*) AS so FROM CheckIn c JOIN DatSan x ON x.MaDatSan=c.MaDatSan
+         WHERE ${cungDot.sql.replace(/\b(MaLichCoDinh|MaNhomDat|MaDatSan)\b/g, 'x.$1')}`, cungDot.thamSo);
+      if (Number(daCheckIn.so) > 0) continue;
+
+      await ketNoi.query(
+        `UPDATE DatSan SET TrangThai='cancelled', NguoiHuy='system', LyDoHuy=?, NgayHuy=NOW(), HetHanGiuCho=NULL
+         WHERE ${cungDot.sql} AND TrangThai='pending_payment'`, [LY_DO_HUY_QUA_HAN_DUYET, ...cungDot.thamSo]);
+      if (tt.maLichCoDinh) {
+        await ketNoi.query("UPDATE LichCoDinh SET TrangThai='cancelled' WHERE MaLichCoDinh=?", [tt.maLichCoDinh]);
+      }
+      await ketNoi.query(
+        `UPDATE ThanhToan SET TrangThai='late_payment', LyDoLoi='Chu san khong duyet kip han'
+         WHERE MaThanhToan=? AND TrangThai='confirming'`, [maThanhToan]);
+      // taoYeuCauHoan đồng bộ luôn ThanhToan.TrangThaiHoanTien='processing' + SoTienHoan (cột cũ cho danh sách/báo cáo).
+      const hoanTien = await hoanTienService.taoYeuCauHoan(ketNoi, {
+        maThanhToan, maDatSan: tt.maDatSan, loai: 'owner_cancel', soTien: tt.soTien, tyLe: 100,
+        lyDo: 'Chủ sân không duyệt thanh toán kịp hạn, hệ thống tự hủy đơn',
+        khoaHan: 'auto_cancel', // G17 YC-1: hạn 24 giờ riêng cho đơn tự hủy (không dùng 30' của chủ sân hủy)
+      });
+      await nhatKy.ghiNhatKy(ketNoi, {
+        maNguoiThucHien: null, hanhDong: 'tu_huy_qua_han_duyet', doiTuong: 'ThanhToan', maDoiTuong: maThanhToan,
+        chiTiet: `Đơn ${tt.maDon} quá hạn duyệt → tự hủy, nhả sân, chủ sân phải hoàn 100% = ${dinhDangTien(tt.soTien)} (khoản hoàn #${hoanTien?.maHoanTien ?? '-'})`,
+      });
+      const tham = { loaiThamChieu: 'booking', maThamChieu: tt.maDatSan };
+      const soTienChu = dinhDangTien(tt.soTien);
+      const hanPhutHoan = await hoanTienService.layHanHoanPhut(ketNoi, 'owner_cancel', 'auto_cancel');
+      const hanChu = hoanTienService.dinhDangThoiGianPhut(hanPhutHoan);
+      // (c) chủ sân: báo quá hạn (mốc cuối của chuỗi nhắc) + phải hoàn 100% trong hạn ngắn.
+      await guiThongBao(ketNoi, {
+        maNguoiDung: tt.maChuSan, loai: 'booking_cancelled', tieuDe: 'Đơn đã tự hủy do bạn không duyệt kịp',
+        noiDung: `Đơn ${tt.maDon} tại ${tt.tenCoSo} đã tự hủy do bạn không duyệt kịp; bạn phải hoàn 100% = ${soTienChu} trong ${hanChu}. `
+          + 'Vui lòng chuyển khoản và tải ảnh chứng từ ở mục Hoàn tiền.',
+        loaiThamChieu: 'payment', maThamChieu: tt.maDatSan, khoa: `quaHanDuyet:chu:${maThanhToan}`,
+      });
+      // (d) khách: được hoàn 100%, nhập tài khoản nhận hoàn (màn chi tiết đơn có sẵn refund_account_sheet).
+      await guiThongBao(ketNoi, {
+        maNguoiDung: tt.maKhachHang, loai: 'payment_auto_cancelled', tieuDe: 'Đơn đã tự động hủy, bạn được hoàn 100%',
+        noiDung: `Đơn ${tt.maDon} tại ${tt.tenCoSo} đã tự động hủy vì chủ sân không duyệt kịp. Bạn sẽ được hoàn 100% = ${soTienChu}; `
+          + `chủ sân có ${hanChu} để chuyển. Vui lòng nhập tài khoản nhận hoàn trong chi tiết đơn.`,
+        ...tham, khoa: `quaHanDuyet:khach:${maThanhToan}`,
+      });
+      await guiChoQuanTri(ketNoi, {
+        loai: 'refund_requested', tieuDe: 'Đơn tự hủy do chủ sân không duyệt kịp',
+        noiDung: `Đơn ${tt.maDon} tại ${tt.tenCoSo} quá hạn duyệt, hệ thống đã tự hủy; chủ sân phải hoàn ${soTienChu} cho khách trong ${hanChu}.`,
+        loaiThamChieu: 'payment', maThamChieu: tt.maDatSan, khoa: `quaHanDuyet:admin:${maThanhToan}`,
+      });
+      cacMaDatSan.push(...cacDon.map((don) => Number(don.maDatSan)));
+      soDot += 1;
+    }
+    return { soDot, cacMaDatSan };
+  });
+  await phatNhieuCapNhatDatSan(ketQua.cacMaDatSan);
+  return { soDot: ketQua.soDot };
 }
 
 // G9.C6: chốt đơn đã gửi ảnh mà qua giờ chơi vẫn chưa ai duyệt và khách không check-in.
@@ -245,6 +313,8 @@ function batDauJob() {
     try {
       const ketQua = await chayMotLan();
       await nhacSapHetHan();
+      const tuHuy = await huyDonQuaHanDuyet(); // G11.J4 (trước chotDonQuaGioChoi để đơn quá hạn duyệt được hủy đúng lý do)
+      if (tuHuy.soDot) console.log(`[job-het-han-giu-cho] tự hủy ${tuHuy.soDot} đợt quá hạn duyệt → chủ sân hoàn 100%`);
       const chot = await chotDonQuaGioChoi();
       if (chot.soDot) console.log(`[job-het-han-giu-cho] chốt ${chot.soDot} đợt qua giờ chơi chưa duyệt → hoàn 100%`);
       if (ketQua.soDon) console.log(`[job-het-han-giu-cho] ${ketQua.soDot} đợt → ${ketQua.soDon} đơn expired`);
@@ -260,4 +330,4 @@ function batDauJob() {
   return hen;
 }
 
-module.exports = { chayMotLan, nhacSapHetHan, chotDonQuaGioChoi, batDauJob };
+module.exports = { chayMotLan, nhacSapHetHan, huyDonQuaHanDuyet, chotDonQuaGioChoi, batDauJob };

@@ -5,7 +5,6 @@ const { taoAnhQrUrl, taoNoiDungQr, layTaiKhoanNhanTheoDatSan } = require('../uti
 const { layDuongDanTep, laAnhThat } = require('../middlewares/upload');
 const hoanTienService = require('./hoanTienService');
 const { guiThongBao, giaiPhongKhoaNhac, dinhDangTien } = require('./notificationService');
-const { layCauHinhSo } = require('./cauHinhService');
 const nhatKy = require('./nhatKyService');
 const chungTu = require('./chungTuService');
 
@@ -13,15 +12,14 @@ const chungTu = require('./chungTuService');
 //  1) khách đặt sân → ThanhToan 'pending', giữ chỗ hold_minutes
 //  2) khách quét QR chuyển khoản, chụp màn hình, gửi ảnh → ThanhToan 'confirming' (đợi xác nhận) + thêm 1 dòng
 //     ChungTuThanhToan (G2: KHÔNG xoá ảnh cũ, có SHA-256 + giờ chuyển tuỳ chọn). Đơn gửi ảnh được giữ chỗ vô thời hạn
-//     (DatSan.HetHanGiuCho=NULL, slot.js coi là đang bận); ThanhToan.HanXacNhan = LEAST(lúc gửi + confirm_minutes (confirm_urgent_minutes
-//     nếu đặt gấp), giờ bắt đầu chơi) — gửi ngoài giờ mở cửa thì tính từ lúc mở cửa kế tiếp (G9.C3). Chỉ là hạn để
-//     nhắc/Admin theo dõi, quá hạn KHÔNG tự nhả slot.
+//     (DatSan.HetHanGiuCho=NULL, slot.js coi là đang bận); ThanhToan.HanXacNhan = LEAST(lúc gửi + mức, giờ bắt đầu chơi),
+//     mức theo G11.J: còn >24h tới giờ chơi → 2 giờ; 2–24h → 30'; <2h → 15' (đếm thẳng từ lúc gửi ảnh, không lùi theo giờ mở cửa).
+//     Quá hạn mà chủ sân chưa duyệt → jobs/hetHanGiuCho.huyDonQuaHanDuyet TỰ HỦY đơn, nhả sân, chủ sân phải hoàn 100% (30').
 //  3) chủ sân HOẶC admin xác nhận → ThanhToan 'success' + đơn 'confirmed';
-//     hoặc từ chối (kèm lý do) → quay về 'pending', giữ chỗ lại hold_minutes, khách gửi lại ảnh (ảnh cũ vẫn lưu ở chứng từ)
-//  4) quá HanXacNhan mà chưa ai xử lý → hiện ở tab Admin "Chờ xác nhận / quá hạn" để xử lý tay (đối soát tự động: hoãn, 4a)
+//     hoặc từ chối (kèm lý do) → G11.C1: HỦY LUÔN (DatSan 'cancelled' NguoiHuy='owner' | 'admin' nếu Admin từ chối, ThanhToan 'failed', nhả sân, giữ ảnh; không hoàn tiền)
+//  4) quá HanXacNhan mà chưa ai xử lý → job tự hủy + hoàn 100% (G11.J); Admin vẫn xử lý tay được ở tab "Chờ xác nhận / quá hạn"
 
 const PHUT_CHO_XAC_NHAN_MAC_DINH = 30;
-const PHUT_GIU_CHO_MAC_DINH = 10;
 
 // Điều kiện chọn mọi DatSan cùng một đợt thanh toán: lịch cố định có nhiều buổi dùng chung 1 thanh toán;
 // đặt nhiều sân/khung giờ (G1) gom các đơn con theo MaNhomDat (đơn lẻ = nhóm 1 dòng).
@@ -158,7 +156,7 @@ async function guiAnhChuyenKhoan(maNguoiDung, maDatSan, tep, duLieu = {}) {
       });
       const cungDot = dieuKienCungDot(thanhToan);
       const dangCho = thanhToan.trangThai === 'confirming';
-      const { han: hanXacNhanMoi } = await chungTu.tinhHanXacNhan(ketNoi, cungDot); // G9.C3
+      const { han: hanXacNhanMoi, mucHan, phut: soPhutXacNhan } = await chungTu.tinhHanXacNhan(ketNoi, cungDot); // G11.J: 3 mức
       // Gửi lần đầu (pending → confirming): đặt HanXacNhan. Gửi THÊM khi đã confirming: giữ hạn cũ để không kéo dài
       // bằng cách gửi ảnh liên tục (chỉ đặt lại nếu dữ liệu cũ chưa có hạn).
       if (dangCho) {
@@ -174,7 +172,7 @@ async function guiAnhChuyenKhoan(maNguoiDung, maDatSan, tep, duLieu = {}) {
              LyDoLoi=NULL, MaNguoiXacNhan=NULL, VaiTroXacNhan=NULL
            WHERE MaThanhToan=?`,
           [duongDanMoi, hanXacNhanMoi, thanhToan.maThanhToan]);
-        // Chu kỳ chờ duyệt mới (lần đầu hoặc gửi lại sau khi bị từ chối): nhắc mốc + báo quá hạn lại từ đầu (G9.C4).
+        // Chu kỳ chờ duyệt mới (từ G11.C1 chỉ còn lần đầu: chủ sân từ chối = hủy luôn, không còn gửi lại; nhánh này giữ cho dữ liệu cũ): nhắc mốc + báo quá hạn lại từ đầu (G9.C4).
         await giaiPhongKhoaNhac(ketNoi, `confirm_expiring:${thanhToan.maThanhToan}:`);
         await giaiPhongKhoaNhac(ketNoi, `confirm_overdue:${thanhToan.maThanhToan}:`);
       }
@@ -182,37 +180,48 @@ async function guiAnhChuyenKhoan(maNguoiDung, maDatSan, tep, duLieu = {}) {
       await ketNoi.query(
         `UPDATE DatSan SET HetHanGiuCho=NULL WHERE ${cungDot.sql} AND TrangThai='pending_payment'`,
         cungDot.thamSo);
-      // Báo chủ sân có ảnh chuyển khoản cần duyệt (không để lỗi thông báo làm hỏng việc gửi ảnh).
-      try {
-        const [[don]] = await ketNoi.query(
-          `SELECT d.MaDon AS maDon, d.TenKhach AS tenKhach, s.TenSan AS tenSan,
-             cs.TenCoSo AS tenCoSo, cs.MaChuSan AS maChuSan
-           FROM DatSan d JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
-           WHERE d.MaDatSan=?`, [thanhToan.maDatSan]);
-        if (don) {
-          await guiThongBao(ketNoi, {
-            maNguoiDung: don.maChuSan,
-            loai: 'new_booking_for_owner',
-            tieuDe: dangCho ? 'Khách gửi thêm ảnh chuyển khoản' : 'Khách đã gửi ảnh chuyển khoản',
-            noiDung: `${don.tenKhach} đã chuyển khoản ${dinhDangTien(thanhToan.soTien)} cho ${don.tenSan} - `
-              + `${don.tenCoSo} (mã ${don.maDon}). Vui lòng kiểm tra và duyệt đơn.`,
-            loaiThamChieu: 'booking',
-            maThamChieu: thanhToan.maDatSan,
-            khoa: `anh_chuyen_khoan:${maChungTu}`,
-          });
+      // G11.J: báo chủ sân "vừa có đơn" ĐÚNG 1 LẦN (lúc khách gửi ảnh lần đầu của lượt chờ duyệt), kèm hạn duyệt.
+      // Gửi thêm ảnh khi đang chờ không báo lại (các mốc nhắc do job nhacSapHetHan lo).
+      if (!dangCho) {
+        try {
+          const [[don]] = await ketNoi.query(
+            `SELECT d.MaDon AS maDon, d.TenKhach AS tenKhach, s.TenSan AS tenSan,
+               cs.TenCoSo AS tenCoSo, cs.MaChuSan AS maChuSan,
+               DATE_FORMAT(t.HanXacNhan, '%H:%i %d/%m') AS hanGio,
+               CEIL(TIMESTAMPDIFF(SECOND, NOW(), t.HanXacNhan) / 60) AS conPhut
+             FROM DatSan d JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
+               JOIN ThanhToan t ON t.MaThanhToan=?
+             WHERE d.MaDatSan=?`, [thanhToan.maThanhToan, thanhToan.maDatSan]);
+          if (don) {
+            await guiThongBao(ketNoi, {
+              maNguoiDung: don.maChuSan,
+              loai: 'new_booking_for_owner',
+              tieuDe: 'Khách đã gửi ảnh chuyển khoản',
+              noiDung: `${don.tenKhach} đã chuyển khoản ${dinhDangTien(thanhToan.soTien)} cho ${don.tenSan} - `
+                + `${don.tenCoSo} (mã ${don.maDon}). Hạn duyệt: ${don.hanGio} (còn ${hoanTienService.dinhDangThoiGianPhut(Number(don.conPhut))}). `
+                + 'Quá hạn đơn sẽ tự hủy và bạn phải hoàn 100% cho khách.',
+              loaiThamChieu: 'booking',
+              maThamChieu: thanhToan.maDatSan,
+              khoa: `anh_chuyen_khoan:${maChungTu}`,
+            });
+          }
+        } catch (loi) {
+          console.error('[thong-bao] Không báo được cho chủ sân:', loi.message);
         }
-      } catch (loi) {
-        console.error('[thong-bao] Không báo được cho chủ sân:', loi.message);
       }
       const [[han]] = await ketNoi.query(
-        `SELECT HanXacNhan AS hanXacNhan, TIMESTAMPDIFF(SECOND, NOW(), HanXacNhan) AS conLaiXacNhanGiay
+        `SELECT HanXacNhan AS hanXacNhan, TIMESTAMPDIFF(SECOND, NOW(), HanXacNhan) AS conLaiXacNhanGiay,
+           UNIX_TIMESTAMP(HanXacNhan) * 1000 AS hanXacNhanEpochMs, ROUND(UNIX_TIMESTAMP(NOW(3)) * 1000) AS gioMayChuEpochMs
          FROM ThanhToan WHERE MaThanhToan=?`, [thanhToan.maThanhToan]);
       return {
         maThanhToan: thanhToan.maThanhToan,
         maChungTu,
         soAnhDaGui: soAnhTruoc + 1,
         hanXacNhan: han.hanXacNhan,
-        conLaiXacNhanGiay: han.conLaiXacNhanGiay === null ? null : Number(han.conLaiXacNhanGiay),
+        conLaiXacNhanGiay: han.conLaiXacNhanGiay === null ? null : Math.max(0, Number(han.conLaiXacNhanGiay)),
+        hanXacNhanEpochMs: han.hanXacNhanEpochMs === null ? null : Number(han.hanXacNhanEpochMs),
+        gioMayChuEpochMs: Number(han.gioMayChuEpochMs),
+        mucHanDuyet: mucHan, soPhutXacNhan,
       };
     });
     if (ketQua.hetHan) throw AppError.biTrung('Thời gian giữ chỗ đã hết hạn');
@@ -224,6 +233,10 @@ async function guiAnhChuyenKhoan(maNguoiDung, maDatSan, tep, duLieu = {}) {
       soAnhDaGui: ketQua.soAnhDaGui,
       hanXacNhan: ketQua.hanXacNhan,
       conLaiXacNhanGiay: ketQua.conLaiXacNhanGiay,
+      hanXacNhanEpochMs: ketQua.hanXacNhanEpochMs,
+      gioMayChuEpochMs: ketQua.gioMayChuEpochMs,
+      mucHanDuyet: ketQua.mucHanDuyet,
+      soPhutXacNhan: ketQua.soPhutXacNhan,
       thongBao: 'Đã gửi ảnh chuyển khoản. Vui lòng chờ chủ sân xác nhận.',
     };
   } catch (loi) {
@@ -318,38 +331,51 @@ async function xacNhanThanhToan(maNguoiDung, maDatSan, vaiTro = 'owner') {
   });
 }
 
-// Không thấy tiền / ảnh sai → từ chối kèm lý do (bắt buộc); ThanhToan quay về `pending`, giữ chỗ lại hold_minutes để khách
-// gửi lại ảnh. Các ảnh đã gửi KHÔNG bị xoá: chuyển `rejected` (kèm lý do, người từ chối) trong ChungTuThanhToan.
+// G11.C1 (UC-08): không thấy tiền / ảnh sai → chủ sân (hoặc Admin) từ chối kèm lý do (bắt buộc) = HỦY LUÔN, không còn quay về `pending` / giữ chỗ lại.
+// Cả đợt: DatSan `pending_payment` → `cancelled` (NguoiHuy='owner', LyDoHuy, NgayHuy=NOW(), nhả slot); LichCoDinh → `cancelled`;
+// ThanhToan → `failed` (LyDoLoi = lý do, GIỮ ảnh chuyển khoản); chứng từ → `rejected`. KHÔNG tạo HoanTien (nền tảng không giữ tiền;
+// khách đã chuyển thật thì khiếu nại giai đoạn `after_cancel` → Admin xét, chấp nhận thì phạt chủ sân + buộc hoàn, G11.K).
+// G11.A4: NguoiHuy = 'owner' khi CHỦ SÂN từ chối, 'admin' khi ADMIN từ chối thay (ENUM đã có 'admin'); chỉ đơn chủ sân từ chối
+// mới khiếu nại được (không phạt chủ sân vì quyết định của Admin).
+const TIEN_TO_LY_DO_HUY_TU_CHOI = 'Chu san tu choi thanh toan: ';
+const TIEN_TO_LY_DO_HUY_TU_CHOI_ADMIN = 'Quan tri vien tu choi thanh toan: ';
+
 async function tuChoiThanhToan(maNguoiDung, maDatSan, lyDo, vaiTro = 'owner') {
   return thucHienGiaoDich(async (ketNoi) => {
     const thanhToan = await layThanhToanDeDuyet(ketNoi, maNguoiDung, vaiTro, maDatSan);
     await ketNoi.query(
-      `UPDATE ThanhToan SET TrangThai='pending', LyDoLoi=?, AnhChuyenKhoan=NULL, NgayGuiAnh=NULL, HanXacNhan=NULL,
-         MaNguoiXacNhan=NULL, VaiTroXacNhan=NULL
+      `UPDATE ThanhToan SET TrangThai='failed', LyDoLoi=?, HanXacNhan=NULL,
+         MaNguoiXacNhan=?, VaiTroXacNhan=?
        WHERE MaThanhToan=?`,
-      [lyDo, thanhToan.maThanhToan]);
+      [lyDo, maNguoiDung, vaiTro, thanhToan.maThanhToan]);
     await chungTu.chotKetQuaChungTu(ketNoi, thanhToan.maThanhToan, 'rejected', { maNguoiDuyet: maNguoiDung, vaiTro, lyDo });
-    const phut = await layCauHinhSo(ketNoi, 'hold_minutes', PHUT_GIU_CHO_MAC_DINH);
+    // DatSan.LyDoHuy là VARCHAR(255): cắt cho vừa (lý do đầy đủ vẫn nằm ở ThanhToan.LyDoLoi + nhật ký).
+    const lyDoHuy = `${vaiTro === 'admin' ? TIEN_TO_LY_DO_HUY_TU_CHOI_ADMIN : TIEN_TO_LY_DO_HUY_TU_CHOI}${lyDo}`.slice(0, 255);
+    const nguoiHuy = vaiTro === 'admin' ? 'admin' : 'owner';
     await ketNoi.query(
-      `UPDATE DatSan SET HetHanGiuCho=DATE_ADD(NOW(), INTERVAL ? MINUTE)
+      `UPDATE DatSan SET TrangThai='cancelled', NguoiHuy=?, LyDoHuy=?, NgayHuy=NOW(), HetHanGiuCho=NULL
        WHERE ${thanhToan.cungDot.sql} AND TrangThai='pending_payment'`,
-      [phut, ...thanhToan.cungDot.thamSo]);
+      [nguoiHuy, lyDoHuy, ...thanhToan.cungDot.thamSo]);
+    if (thanhToan.maLichCoDinh) {
+      await ketNoi.query("UPDATE LichCoDinh SET TrangThai='cancelled' WHERE MaLichCoDinh=?", [thanhToan.maLichCoDinh]);
+    }
     await ghiNhatKyDuyet(ketNoi, vaiTro, maNguoiDung, 'tu_choi_thanh_toan', thanhToan.maThanhToan, lyDo);
+    // G11.C2: báo khách đơn đã bị hủy và sân được nhả lại (realtime dat-san/lich do controller phát sau commit).
     await guiThongBao(ketNoi, {
       maNguoiDung: thanhToan.maKhachHang,
       loai: 'payment_failed',
-      tieuDe: 'Thanh toán chưa được xác nhận',
-      noiDung: `Chủ sân chưa xác nhận thanh toán đơn ${thanhToan.maDon}. Lý do: ${lyDo}. `
-        + `Vui lòng gửi lại ảnh chuyển khoản trong ${phut} phút để giữ sân.`,
+      tieuDe: 'Thanh toán bị từ chối, đơn đã hủy',
+      noiDung: `${vaiTro === 'admin' ? 'Quản trị viên' : 'Chủ sân'} đã từ chối xác nhận thanh toán đơn ${thanhToan.maDon}. Lý do: ${lyDo}. `
+        + 'Đơn đã bị hủy và sân được nhả lại.',
       loaiThamChieu: 'booking',
       maThamChieu: thanhToan.maDatSan,
     });
     return {
       maDatSan: Number(maDatSan),
       maThanhToan: thanhToan.maThanhToan,
-      trangThaiThanhToan: 'pending',
+      trangThaiThanhToan: 'failed',
+      trangThaiDatSan: 'cancelled',
       lyDo,
-      giuChoPhut: phut,
     };
   });
 }

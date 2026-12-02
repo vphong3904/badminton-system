@@ -10,7 +10,7 @@ const truongCoSo = {
   email: quyTac.email,
 };
 
-// Giới tính của khách: FE bắt buộc chọn; BE vẫn nhận thiếu (client cũ) và để NULL — lúc đăng ký sự kiện sẽ đòi lại.
+// Giới tính của khách: FE bắt buộc chọn; BE vẫn nhận thiếu (client cũ) và để NULL.
 exports.dangKy = { body: z.object({ ...truongCoSo, gioiTinh: quyTac.gioiTinh.optional() }) };
 
 // Đăng ký chủ sân: thêm tên doanh nghiệp + tài khoản nhận tiền + xác nhận mật khẩu.

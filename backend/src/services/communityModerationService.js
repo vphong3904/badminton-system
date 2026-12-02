@@ -8,10 +8,19 @@ const cauHinhDoiTuong = {
   player_post: { bang: 'BaiTimNguoi', id: 'MaBai', chu: 'MaNguoiTao', ten: 'TieuDe', ref: 'player_post', nhan: 'bài tìm người chơi' },
   team: { bang: 'DoiNhom', id: 'MaDoi', chu: 'MaTruongNhom', ten: 'TenNhom', ref: 'team', nhan: 'đội nhóm' },
 };
+const LY_DO_CONG_DONG = ['inappropriate', 'misleading', 'spam', 'harassment', 'fraud', 'other'];
 const rutGon = (v, n = 500) => String(v || '').trim().slice(0, n);
 
 async function taoBaoCao(maNguoiBaoCao, { loaiDoiTuong, maDoiTuong, lyDo, noiDung }) {
   if (!cauHinhDoiTuong[loaiDoiTuong]) throw AppError.duLieuKhongHopLe('Loại đối tượng báo cáo không hợp lệ');
+  // G11.E2: kiểm lại ở service (validator đã chặn) cho nơi gọi thẳng.
+  if (!LY_DO_CONG_DONG.includes(lyDo)) {
+    throw AppError.duLieuKhongHopLe('Lý do báo cáo không hợp lệ.', [{ truong: 'lyDo', thongBao: `lyDo phải là một trong: ${LY_DO_CONG_DONG.join(', ')}.` }]);
+  }
+  noiDung = rutGon(noiDung);
+  if (lyDo === 'other' && noiDung.length < 5) {
+    throw AppError.duLieuKhongHopLe('Vui lòng nhập chi tiết lý do khác (ít nhất 5 ký tự).', [{ truong: 'noiDung', thongBao: 'Vui lòng nhập chi tiết lý do khác (ít nhất 5 ký tự).' }]);
+  }
   const cfg = cauHinhDoiTuong[loaiDoiTuong];
   const ketQua = await thucHienGiaoDich(async (c) => {
     const [[doiTuong]] = await c.query(`SELECT ${cfg.id} AS id, ${cfg.chu} AS chu, ${cfg.ten} AS ten, MaPhong AS maPhong, TrangThai AS trangThai FROM ${cfg.bang} WHERE ${cfg.id}=? FOR UPDATE`, [maDoiTuong]);

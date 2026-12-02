@@ -6,7 +6,6 @@ const fs = require('fs/promises');
 const { layMucConThieuHoSo } = require('../utils/hoSoChuSan');
 const nhatKy = require('./nhatKyService');
 const chungTu = require('./chungTuService');
-const suKienAdmin = require('./suKienAdminService');
 const { ngatKetNoiNguoiDung } = require('../realtime/phat');
 
 const ghiNhatKy = (ketNoi, maQuanTri, hanhDong, doiTuong, maDoiTuong, chiTiet) =>
@@ -269,22 +268,17 @@ async function khoaTaiKhoanTrongGiaoDich(maQuanTri, maNguoiDung, { lyDo }) {
     await ketNoi.query(
       "UPDATE NguoiDung SET TrangThai='locked', LyDoKhoa=? WHERE MaNguoiDung=?", [lyDo, maNguoiDung]);
     let soCoSoBiKhoa = 0;
-    let ketQuaSuKien = { soSuKienBiHuy: 0, soDangKyBiHuy: 0, soCanHoanPhi: 0 };
     if (taiKhoan.vaiTro === 'owner') {
       const [ketQua] = await ketNoi.query(
         "UPDATE CoSo SET TrangThai='locked', LyDoKhoa=? WHERE MaChuSan=? AND TrangThai='active'",
         [LY_DO_KHOA_CO_SO, maNguoiDung]);
       soCoSoBiKhoa = ketQua.affectedRows;
-      ketQuaSuKien = await suKienAdmin.huySuKienSapToi(ketNoi, {
-        maQuanTri, maChuSan: maNguoiDung,
-        lyDo: `Tài khoản chủ sân đã bị quản trị viên khóa. Lý do: ${lyDo}`,
-      });
     }
     await ghiNhatKy(ketNoi, maQuanTri, 'khoa_tai_khoan', 'NguoiDung', maNguoiDung,
       `Khóa ${taiKhoan.vaiTro === 'owner' ? 'chủ sân' : 'khách hàng'} ${taiKhoan.hoTen}: ${lyDo}`);
     return {
       maNguoiDung: Number(maNguoiDung), trangThai: 'locked', lyDoKhoa: lyDo,
-      soCoSoBiKhoa, ...ketQuaSuKien,
+      soCoSoBiKhoa,
     };
   });
 }
@@ -322,7 +316,7 @@ async function moKhoaTaiKhoan(maQuanTri, maNguoiDung) {
   });
 }
 
-// Admin khóa cơ sở độc lập: các sự kiện chưa bắt đầu bị hủy hệ thống và giải phóng sân.
+// Admin khóa cơ sở độc lập.
 async function khoaCoSo(maQuanTri, maCoSo, { lyDo }) {
   return thucHienGiaoDich(async (ketNoi) => {
     const [[coSo]] = await ketNoi.query(
@@ -333,17 +327,13 @@ async function khoaCoSo(maQuanTri, maCoSo, { lyDo }) {
       throw AppError.biTrung('Cơ sở này đã bị khóa rồi.', 'VENUE_ALREADY_LOCKED');
     }
     await ketNoi.query("UPDATE CoSo SET TrangThai='locked', LyDoKhoa=? WHERE MaCoSo=?", [lyDo, maCoSo]);
-    const ketQuaSuKien = await suKienAdmin.huySuKienSapToi(ketNoi, {
-      maQuanTri, maCoSo,
-      lyDo: `Cơ sở “${coSo.tenCoSo}” đã bị quản trị viên khóa. Lý do: ${lyDo}`,
-    });
     await ghiNhatKy(ketNoi, maQuanTri, 'khoa_co_so', 'CoSo', maCoSo, lyDo);
     await guiThongBao(ketNoi, {
       maNguoiDung: coSo.maChuSan, loai: 'system', tieuDe: 'Cơ sở đã bị khóa',
       noiDung: `Cơ sở “${coSo.tenCoSo}” đã bị quản trị viên khóa. Lý do: ${lyDo}`,
       loaiThamChieu: 'venue', maThamChieu: Number(maCoSo), khoa: `khoa_co_so:${maCoSo}`,
     });
-    return { maCoSo: Number(maCoSo), trangThai: 'locked', ...ketQuaSuKien };
+    return { maCoSo: Number(maCoSo), trangThai: 'locked' };
   });
 }
 

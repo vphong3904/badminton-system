@@ -132,7 +132,7 @@ async function taoTrangIn(maChuSan, maSan, khoGiay = 'A4') {
   <ol>
     <li>Mở ứng dụng, vào đơn đặt sân của bạn.</li>
     <li>Bấm "Quét QR check-in" và hướng camera vào mã này.</li>
-    <li>Chỉ check-in được từ lúc gần đến giờ chơi; đến trễ quá giờ cho phép, vui lòng gặp chủ sân.</li>
+    <li>Chỉ check-in được từ lúc gần đến giờ chơi đến hết giờ chơi, và khi đơn đã được chủ sân xác nhận.</li>
   </ol>
   <div class="chan">Không quét được? Báo chủ sân để được check-in thủ công. · Mã phiên bản ${san.qrPhienBan}</div>
 </div>
@@ -152,7 +152,7 @@ async function layDonDeCheckIn(ketNoi, maDatSan, maChuSan = null) {
        d.MaLichCoDinh AS maLichCoDinh, d.MaNhomDat AS maNhomDat,
        TIMESTAMPDIFF(SECOND, NOW(), TIMESTAMP(d.NgayChoi, d.GioBatDau)) AS giayDenGioBatDau,
        TIMESTAMPDIFF(SECOND, NOW(), TIMESTAMP(d.NgayChoi, d.GioKetThuc)) AS giayDenGioKetThuc,
-       cs.SoPhutTreToiDa AS treToiDaPhut, cs.MaChuSan AS maChuSan,
+       cs.MaChuSan AS maChuSan,
        t.MaThanhToan AS maThanhToan, t.TrangThai AS trangThaiThanhToan,
        (SELECT COUNT(*) FROM CheckIn ci WHERE ci.MaDatSan=d.MaDatSan) AS daCheckIn
      FROM DatSan d JOIN San s ON s.MaSan=d.MaSan JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
@@ -176,8 +176,9 @@ function nemLoi(ketQuaKiem) {
   throw new AppError(ketQuaKiem.maTrangThai, ketQuaKiem.thongBao, ketQuaKiem.maLoi, ketQuaKiem.chiTiet);
 }
 
-// Đơn đang chờ chủ sân/Admin duyệt mà khách đã đến sân → xác nhận luôn (DEC 0.8 #6) cho cả đợt thanh toán,
-// ghi nhật ký `xac_nhan_qua_check_in` để truy vết. nguoi: {maNguoi, vaiTro} (vaiTro null khi khách tự quét QR).
+// G17.B3: CHỈ còn dùng cho chủ sân check-in thủ công (Q31). Đường QR của khách không còn tự xác nhận (YC-6, thay DEC 0.8 #6).
+// Đơn đang chờ chủ sân/Admin duyệt mà chủ sân check-in thủ công → xác nhận luôn cho cả đợt thanh toán,
+// ghi nhật ký `xac_nhan_qua_check_in` để truy vết. nguoi: {maNguoi, vaiTro}.
 async function tuXacNhanDonChoDuyet(ketNoi, don, nguoi) {
   await ketNoi.query(
     `UPDATE ThanhToan SET TrangThai='success', NgayThanhToan=NOW(), LyDoLoi=NULL,
@@ -211,7 +212,9 @@ async function tuXacNhanDonChoDuyet(ketNoi, don, nguoi) {
 
 async function ghiCheckIn(ketNoi, { don, phuongThuc, nguoi, canTuXacNhan, phienBanToken = null, viDo = null, kinhDo = null,
   maNguoiXacNhan = null, lyDo = null }) {
-  if (canTuXacNhan) await tuXacNhanDonChoDuyet(ketNoi, don, nguoi);
+  // G17.B3: chỉ nhánh thủ công của chủ sân mới tự xác nhận; QR luôn canTuXacNhan=false (kiemTraCheckInQr).
+  const tuXacNhan = !!canTuXacNhan && phuongThuc === 'manual';
+  if (tuXacNhan) await tuXacNhanDonChoDuyet(ketNoi, don, nguoi);
   try {
     await ketNoi.query(
       `INSERT INTO CheckIn (MaDatSan, MaKhachHang, MaSan, PhuongThuc, PhienBanToken, ViDo, KinhDo, MaNguoiXacNhan, LyDo)
@@ -261,7 +264,7 @@ async function ghiCheckIn(ketNoi, { don, phuongThuc, nguoi, canTuXacNhan, phienB
     nhomTrangThai,
     phuongThuc,
     thoiDiemCheckIn: dong.thoiDiem,
-    daTuXacNhanDon: !!canTuXacNhan,
+    daTuXacNhanDon: tuXacNhan,
   };
 }
 
@@ -277,7 +280,7 @@ async function checkInBangQr(maKhach, maDatSan, { maSan, token, phienBan, viDo, 
       san,
       don: don && { ...don, trangThaiThanhToan: don.trangThaiThanhToan },
       maKhach,
-      cuaSo: { giayDenGioBatDau: don?.giayDenGioBatDau, moSomPhut, treToiDaPhut: don?.treToiDaPhut },
+      cuaSo: { giayDenGioBatDau: don?.giayDenGioBatDau, giayDenGioKetThuc: don?.giayDenGioKetThuc, moSomPhut },
     });
     if (!kiem.hopLe) nemLoi(kiem);
     return ghiCheckIn(ketNoi, {

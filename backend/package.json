@@ -9,7 +9,6 @@
     "test": "node --test",
     "seed:admin": "node scripts/seedAdmin.js",
     "e2e": "node scripts/kiemTraE2E.js",
-    "seed:sukien": "node scripts/seedSuKien.js",
     "seed:congdong": "node scripts/seedCongDong.js"
   },
   "license": "MIT",

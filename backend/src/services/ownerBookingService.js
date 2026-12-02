@@ -7,8 +7,9 @@ const khach = require('./customerService');
 const { guiThongBao, dinhDangTien, rutGonVanBan } = require('./notificationService');
 const hoanTienService = require('./hoanTienService');
 const fs = require('fs/promises');
-const { ganTrangThaiHienThi } = require('../utils/trangThaiDon');
+const { ganTrangThaiHienThi, LY_DO_HUY_QUA_HAN_DUYET } = require('../utils/trangThaiDon');
 const { taoAnhQrUrl, taoNoiDungQr } = require('../utils/vietqr');
+const QRCode = require('qrcode');
 const nhatKy = require('./nhatKyService');
 const chungTu = require('./chungTuService');
 const { layCauHinhSo } = require('./cauHinhService');
@@ -33,7 +34,7 @@ const COT_DON = `
   d.NgayChoi AS ngay, d.GioBatDau AS gioBatDau, d.GioKetThuc AS gioKetThuc, d.SoPhut AS soPhut,
   d.TongTien AS tongTien, d.PhiNenTang AS phiNenTang, d.TienChuSan AS tienChuSan,
   d.TrangThai AS trangThai, d.TrangThaiThu AS trangThaiThu, d.NgayThu AS ngayThu, d.GhiChu AS ghiChu, d.NgayTao AS ngayTao,
-  d.TenKhach AS tenKhach, d.SoDienThoaiLienHe AS soDienThoaiLienHe,
+  d.TenKhach AS tenKhach, d.SoDienThoaiLienHe AS soDienThoaiLienHe, d.KhongDenSan AS khongDenSan,
   s.MaSan AS maSan, s.TenSan AS tenSan, cs.MaCoSo AS maCoSo, cs.TenCoSo AS tenCoSo`;
 
 // Thanh toán của đơn: đơn cố định nhiều buổi dùng chung 1 thanh toán (của buổi đầu).
@@ -109,6 +110,7 @@ async function lietKeDon(maChuSan, boLoc) {
     ...don,
     quaHanXacNhan: !!Number(don.quaHanXacNhan),
     coTheCheckInThuCong: !!Number(don.coTheCheckInThuCong),
+    khongDenSan: !!Number(don.khongDenSan), // G16: đơn hoàn thành nhưng khách không check-in
     soChungTu: Number(don.soChungTu),
     coCanhBaoTrungAnh: !!Number(don.coCanhBaoTrungAnh),
     lyDoTuChoi: don.trangThaiThanhToan === 'pending' && lyDoLoi ? lyDoLoi : null,
@@ -184,7 +186,11 @@ async function lietKeHoanTien(maChuSan, trangThai = 'processing') {
        h.NgayHoan AS ngayHoan, h.HanHoan AS hanHoan, (h.HanHoan < NOW()) AS quaHan,
        h.SoLanChuaNhan AS soLanChuaNhan, h.GhiChuKhach AS ghiChuKhach,
        h.TenNganHang AS tenNganHang, h.MaNganHang AS maNganHang,
-       h.SoTaiKhoan AS soTaiKhoan, h.ChuTaiKhoan AS chuTaiKhoan
+       h.SoTaiKhoan AS soTaiKhoan, h.ChuTaiKhoan AS chuTaiKhoan,
+       d.TrangThai AS trangThaiDon, d.NguoiHuy AS nguoiHuy, d.LyDoHuy AS lyDoHuy,
+       -- Ảnh chuyển khoản khách gửi (lần gửi mới nhất, không tính chứng từ hoàn) để chủ sân đối chiếu ngay ở mục Hoàn tiền.
+       COALESCE((SELECT c.Anh FROM ChungTuThanhToan c WHERE c.MaThanhToan = t.MaThanhToan AND c.Loai <> 'refund'
+                 ORDER BY c.MaChungTu DESC LIMIT 1), t.AnhChuyenKhoan) AS anhChuyenKhoanKhachUrl
      FROM HoanTien h JOIN ThanhToan t ON t.MaThanhToan = h.MaThanhToan
        JOIN DatSan d ON d.MaDatSan = h.MaDatSan
        JOIN San s ON s.MaSan = d.MaSan JOIN CoSo cs ON cs.MaCoSo = s.MaCoSo
@@ -200,9 +206,13 @@ async function lietKeHoanTien(maChuSan, trangThai = 'processing') {
       : null;
     const soTien = Number(yeuCau.soTienHoan);
     const noiDung = `HOAN ${yeuCau.maDon}`;
+    // G11.J12: CHỈ khoản hoàn của đơn tự hủy do chủ sân không duyệt kịp hạn mới được từ chối (khớp điều kiện ở hoanTienService.chuSanTuChoiHoan).
+    const quaHanDuyet = yeuCau.trangThaiDon === 'cancelled' && yeuCau.nguoiHuy === 'system' && yeuCau.lyDoHuy === LY_DO_HUY_QUA_HAN_DUYET;
     return {
       ...yeuCau,
       quaHan: !!Number(yeuCau.quaHan),
+      donQuaHanDuyet: quaHanDuyet,
+      coTheTuChoi: quaHanDuyet && ['processing', 'waiting_info'].includes(yeuCau.trangThaiHoanTien),
       noiDungHoan: noiDung,
       anhQrHoanUrl: choHoan ? taoAnhQrUrl(noiDung, soTien, taiKhoan) : null,
       maQrHoan: choHoan ? taoNoiDungQr(noiDung, soTien, taiKhoan) : null,
@@ -232,6 +242,47 @@ async function hoanThanhHoanTien(maChuSan, maThanhToan, tep) {
     await fs.unlink(tep.path).catch(() => {}); // không giữ ảnh của yêu cầu bị từ chối
     throw loi;
   }
+}
+
+// Ảnh PNG mã QR chuyển khoản hoàn tiền để chủ sân TẢI VỀ máy. Ưu tiên ảnh VietQR chính thức (img.vietqr.io, có logo VietQR + ngân hàng,
+// đúng ảnh đang hiện trong hộp thoại) do MÁY CHỦ tải về rồi trả lại — ảnh cùng nguồn với API nên web ghép khung thông tin và lưu được
+// (trình duyệt tự fetch img.vietqr.io thì bị chặn CORS). Máy chủ không ra được internet → dựng QR trơn từ chuỗi VietQR (quét vẫn đúng
+// số tiền + nội dung nhưng không có logo). Cả hai đều không được → 404.
+async function layAnhQrHoanTien(maChuSan, maHoanTien) {
+  const [[yeuCau]] = await pool.query(
+    `SELECT h.SoTien AS soTien, d.MaDon AS maDon, h.TenNganHang AS tenNganHang, h.MaNganHang AS maNganHang,
+       h.SoTaiKhoan AS soTaiKhoan, h.ChuTaiKhoan AS chuTaiKhoan
+     FROM HoanTien h JOIN DatSan d ON d.MaDatSan = h.MaDatSan
+       JOIN San s ON s.MaSan = d.MaSan JOIN CoSo cs ON cs.MaCoSo = s.MaCoSo
+     WHERE h.MaHoanTien = ? AND cs.MaChuSan = ?`, [maHoanTien, maChuSan]);
+  if (!yeuCau) throw AppError.khongTimThay('Không tìm thấy khoản hoàn tiền');
+  const taiKhoan = yeuCau.maNganHang && yeuCau.soTaiKhoan
+    ? { maNganHang: yeuCau.maNganHang, soTaiKhoan: yeuCau.soTaiKhoan, chuTaiKhoan: yeuCau.chuTaiKhoan || '' } : null;
+  const soTien = Number(yeuCau.soTien);
+  const noiDung = `HOAN ${yeuCau.maDon}`;
+  const url = taoAnhQrUrl(noiDung, soTien, taiKhoan);
+  if (url) {
+    try {
+      const phanHoi = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (phanHoi.ok && /^image\//.test(phanHoi.headers.get('content-type') || '')) {
+        return Buffer.from(await phanHoi.arrayBuffer());
+      }
+    } catch { /* không ra được internet → dựng QR trơn bên dưới */ }
+  }
+  const chuoiQr = taoNoiDungQr(noiDung, soTien, taiKhoan);
+  if (chuoiQr) {
+    return QRCode.toBuffer(chuoiQr, { type: 'png', width: 640, margin: 2, errorCorrectionLevel: 'M' });
+  }
+  throw AppError.khongTimThay('Khoản hoàn này chưa có tài khoản nhận hoàn để tạo mã QR');
+}
+
+// G11.J12: chủ sân từ chối hoàn tiền (đơn tự hủy quá hạn duyệt). Kiểm quyền sở hữu + trạng thái trong hoanTienService.
+async function tuChoiHoanTien(maChuSan, maHoanTien, lyDo) {
+  return thucHienGiaoDich(async (ketNoi) => {
+    const ketQua = await hoanTienService.chuSanTuChoiHoan(ketNoi, maChuSan, maHoanTien, lyDo);
+    const [[dong]] = await ketNoi.query('SELECT MaDatSan AS maDatSan FROM HoanTien WHERE MaHoanTien=?', [maHoanTien]);
+    return { ...ketQua, maDatSan: Number(dong.maDatSan) };
+  });
 }
 
 // Chủ sân tạo đơn cho khách đặt tại chỗ (1 ngày) hoặc khách cố định (nhiều ngày liên tiếp, có `ngayKetThuc`).
@@ -618,4 +669,4 @@ async function huyDonOwner(maChuSan, maDatSan, { lyDo, tatCaBuoi = false } = {})
 }
 
 module.exports = {
-  taoDon, huyDon, danhDauDaThu, huyDonOwner, lietKeDon, layChiTietDon, lietKeHoanTien, hoanThanhHoanTien };
+  taoDon, huyDon, danhDauDaThu, huyDonOwner, lietKeDon, layChiTietDon, lietKeHoanTien, hoanThanhHoanTien, tuChoiHoanTien, layAnhQrHoanTien };

@@ -2,6 +2,15 @@ const { pool, thucHienGiaoDich } = require('../config/db');
 const AppError = require('../utils/AppError');
 
 async function capNhatDonDaHoanTat(maChuSan, ketNoi = pool) {
+  // G16: UPDATE nhiều bảng (JOIN) KHÔNG đảm bảo thứ tự gán → tách 2 câu: (1) gắn KhongDenSan cho đơn app còn `confirmed`
+  // (khách không check-in), (2) rồi mới chuyển completed.
+  await ketNoi.query(
+    `UPDATE DatSan d JOIN San s ON s.MaSan=d.MaSan
+       JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo
+     SET d.KhongDenSan=1
+     WHERE cs.MaChuSan=? AND d.Nguon='app' AND d.TrangThai='confirmed'
+       AND TIMESTAMP(d.NgayChoi,d.GioKetThuc)<=NOW()`,
+    [maChuSan]);
   await ketNoi.query(
     `UPDATE DatSan d JOIN San s ON s.MaSan=d.MaSan
        JOIN CoSo cs ON cs.MaCoSo=s.MaCoSo

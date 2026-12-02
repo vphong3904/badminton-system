@@ -96,6 +96,13 @@ exports.danhSachHoanTien = {
 };
 // G4: chứng từ hoàn = ảnh (multipart, field `anhChungTu`), bắt buộc; không còn mã giao dịch.
 exports.hoanThanhHoanTien = { params: z.object({ maThanhToan: maSo }) };
+// G11.J12: chủ sân từ chối hoàn khoản của đơn tự hủy quá hạn duyệt; lý do bắt buộc 10–500 ký tự.
+exports.anhQrHoanTien = { params: z.object({ maHoanTien: maSo }) };
+exports.tuChoiHoanTien = {
+  params: z.object({ maHoanTien: maSo }),
+  body: z.object({ lyDo: z.string({ required_error: 'Vui lòng nhập lý do từ chối hoàn tiền.' }).trim()
+    .min(10, 'Lý do từ chối phải có ít nhất 10 ký tự.').max(500, 'Lý do từ chối tối đa 500 ký tự.') }),
+};
 
 // ----- Chủ sân tạo đơn (khách tại chỗ / cố định) -----
 const gio = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ phải dạng HH:MM')

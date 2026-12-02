@@ -155,38 +155,6 @@ exports.danhSachCoSo = {
   query: z.object({ tuKhoa: z.string().trim().max(100).optional() }),
 };
 
-// G7.12: hàng đợi báo cáo sự kiện và quyết định xử lý.
-exports.danhSachBaoCaoSuKien = {
-  query: z.object({
-    trangThai: z.enum(['pending', 'upheld', 'dismissed', 'all']).default('pending'),
-    trang: z.coerce.number().int().min(1).default(1),
-    soLuong: z.coerce.number().int().min(1).max(50).default(20),
-  }),
-};
-exports.xuLyBaoCaoSuKien = {
-  params: z.object({ maBaoCao: maSo }),
-  body: z.object({
-    quyetDinh: z.enum(['upheld', 'rejected']),
-    hanhDong: z.enum(['none', 'hide', 'cancel']).default('none'),
-    congViPham: z.boolean().default(false),
-    ghiChu: z.string().trim().min(3, 'Ghi chú tối thiểu 3 ký tự.')
-      .max(500, 'Ghi chú tối đa 500 ký tự.'),
-  }).superRefine((duLieu, ctx) => {
-    if (duLieu.quyetDinh === 'rejected' && (duLieu.hanhDong !== 'none' || duLieu.congViPham)) {
-      ctx.addIssue({ code: 'custom', path: ['hanhDong'], message: 'Báo cáo bị bác không được ẩn/hủy sự kiện hoặc cộng vi phạm.' });
-    }
-  }),
-};
-exports.anSuKien = {
-  params: z.object({ maSuKien: maSo }),
-  body: z.object({
-    lyDo: z.string().trim().min(3, 'Lý do tối thiểu 3 ký tự.')
-      .max(255, 'Lý do tối đa 255 ký tự.'),
-  }),
-};
-exports.boAnSuKien = { params: z.object({ maSuKien: maSo }) };
-
-
 // G8.5b: hàng đợi báo cáo bài/nhóm và quản lý nội dung cộng đồng.
 exports.danhSachBaoCaoCongDong = { query: z.object({
   trangThai: z.enum(['pending','upheld','rejected','all']).default('pending'),

@@ -8,7 +8,7 @@ const tienTo = {
   lich: 'lich:',
 };
 const PHONG_ADMIN = 'admin';
-// Phòng chung: mọi socket đã đăng nhập đều tự vào (dùng cho thay đổi công khai: sự kiện, cơ sở, sân, đánh giá…).
+// Phòng chung: mọi socket đã đăng nhập đều tự vào (dùng cho thay đổi công khai: cơ sở, sân, đánh giá…).
 const PHONG_CHUNG = 'chung';
 // Độ trễ khi KHÔNG bắt được thời điểm commit (vd guiThongBao chạy chung ketNoi của giao dịch).
 const TRE_SAU_GIAO_DICH_MS = 300;

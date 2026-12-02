@@ -6,9 +6,9 @@
 -- Quy ước: tên bảng, tên cột viết tiếng Việt không dấu, PascalCase
 -- Giá trị ENUM và khóa trong CauHinhHeThong giữ nguyên tiếng Anh
 -- Yêu cầu: MySQL 8.0.16+ (để CHECK có hiệu lực) hoặc MariaDB 10.2.1+ (cột sinh STORED + CHECK; khuyến nghị 10.6+)
--- Bảng (29): NguoiDung, HoSoChuSan, CoSo, AnhCoSo, San, SuKien, KhoaSan, BangGia, LichCoDinh,
+-- Bảng (24): NguoiDung, HoSoChuSan, CoSo, AnhCoSo, San, KhoaSan, BangGia, LichCoDinh,
 --   DatSan, ThanhToan, HoanTien, ChungTuThanhToan, DanhGia, YeuThich, KhieuNai, Gay, KhangNghi,
---   LichSuQrSan, CheckIn, HangMucSuKien, DangKySuKien, ThanhToanSuKien, ChungTuSuKien,
+--   LichSuQrSan, CheckIn,
 --   BaoCaoViPham, ThongBao, CauHinhHeThong, NhatKyHeThong
 -- =====================================================================
 SET NAMES utf8mb4;
@@ -26,7 +26,7 @@ CREATE TABLE NguoiDung (
   Email         VARCHAR(150) NOT NULL,
   SoDienThoai   VARCHAR(20) COMMENT 'SĐT chính (chủ sân bắt buộc)',
   SoDienThoaiPhu VARCHAR(20) NULL COMMENT 'SĐT phụ, chỉ chủ sân dùng, không bắt buộc (tối đa 2 số/chủ sân)',
-  GioiTinh      ENUM('male','female') NULL COMMENT 'male = Nam, female = Nữ; NULL = chưa khai (tài khoản cũ/khách chưa chọn). App bắt buộc chọn khi đăng ký tài khoản và khi đăng ký sự kiện',
+  GioiTinh      ENUM('male','female') NULL COMMENT 'male = Nam, female = Nữ; NULL = chưa khai (tài khoản cũ/khách chưa chọn). App bắt buộc chọn khi đăng ký tài khoản',
   MatKhauMaHoa  VARCHAR(255) NOT NULL,
   VaiTro        ENUM('customer','owner','admin') NOT NULL DEFAULT 'customer',
   AnhDaiDien    VARCHAR(255) NOT NULL DEFAULT '/tep-tai-len/avatar/default-user.jpg'
@@ -133,52 +133,6 @@ CREATE TABLE San (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
--- G7. SuKien: Loai social = Giao lưu (sức chứa ở SoLuongToiDa) · tournament = Giải đấu (sức chứa theo HangMucSuKien)
---    Giờ VN, bội 30 phút. Phi = 0 là miễn phí. Sân tham gia = các dòng KhoaSan có MaSuKien (mọi sân cùng một cơ sở).
---    TrangThai: open → closed → finished | cancelled. BiAn là cờ riêng do Admin, không đổi TrangThai.
-CREATE TABLE SuKien (
-  MaSuKien        INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  MaCoSo          INT UNSIGNED NOT NULL,
-  MaChuSan        INT UNSIGNED NOT NULL,
-  Loai            ENUM('social','tournament') NOT NULL,
-  TieuDe          VARCHAR(150) NOT NULL,
-  MoTa            TEXT NULL,
-  DieuLe          TEXT NULL COMMENT 'điều lệ / thể thức (chủ yếu cho giải đấu)',
-  AnhBia          VARCHAR(255) NULL COMMENT 'đường dẫn tương đối ảnh bìa',
-  NgaySuKien      DATE NOT NULL,
-  GioBatDau       TIME NOT NULL,
-  GioKetThuc      TIME NOT NULL,
-  HanDangKy       DATETIME NOT NULL COMMENT 'hạn đăng ký; phải trước giờ bắt đầu',
-  SoLuongToiDa    SMALLINT UNSIGNED NULL COMMENT 'sức chứa của Giao lưu; NULL với Giải đấu (dùng HangMucSuKien.SoLuongToiDa)',
-  TrinhDoTu       TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '1–8: Y, TBY, TB-, TB, TB+, K, BC, CN',
-  TrinhDoDen      TINYINT UNSIGNED NOT NULL DEFAULT 8,
-  CheDoDuyet      ENUM('auto','manual') NOT NULL DEFAULT 'auto' COMMENT 'auto = đăng ký vào thẳng accepted; manual = chủ sân duyệt',
-  Phi             DECIMAL(12,0) NOT NULL DEFAULT 0 COMMENT '0 = miễn phí; có phí thì thu qua hệ thống như đặt sân (ThanhToanSuKien)',
-  GhiChuPhi       VARCHAR(255) NULL COMMENT 'ghi chú thêm về khoản phí (tùy chọn)',
-  TrangThai       ENUM('open','closed','finished','cancelled') NOT NULL DEFAULT 'open',
-  NguoiHuy        ENUM('owner','system') NULL,
-  LyDoHuy         VARCHAR(255) NULL,
-  NgayHuy         DATETIME NULL,
-  BiAn            TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = Admin ẩn khỏi khách; bỏ ẩn thì TrangThai cũ giữ nguyên',
-  LyDoAn          VARCHAR(255) NULL,
-  MaQuanTriAn     INT UNSIGNED NULL,
-  NgayAn          DATETIME NULL,
-  NgayTao         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  NgayCapNhat     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT FK_SuKien_CoSo    FOREIGN KEY (MaCoSo)      REFERENCES CoSo(MaCoSo),
-  CONSTRAINT FK_SuKien_ChuSan  FOREIGN KEY (MaChuSan)    REFERENCES NguoiDung(MaNguoiDung),
-  CONSTRAINT FK_SuKien_QuanTri FOREIGN KEY (MaQuanTriAn) REFERENCES NguoiDung(MaNguoiDung),
-  CONSTRAINT CHK_SuKien_Gio     CHECK (GioKetThuc > GioBatDau),
-  CONSTRAINT CHK_SuKien_TrinhDo CHECK (TrinhDoTu BETWEEN 1 AND 8 AND TrinhDoDen BETWEEN 1 AND 8 AND TrinhDoTu <= TrinhDoDen),
-  CONSTRAINT CHK_SuKien_Phi     CHECK (Phi >= 0),
-  CONSTRAINT CHK_SuKien_SoLuong CHECK (SoLuongToiDa IS NULL OR SoLuongToiDa >= 1),
-  KEY IDX_SuKien_ChuSan (MaChuSan, TrangThai),
-  KEY IDX_SuKien_CoSo (MaCoSo, TrangThai, NgaySuKien),
-  KEY IDX_SuKien_Ngay (TrangThai, BiAn, NgaySuKien),           -- danh sách khách + job finished
-  KEY IDX_SuKien_HanDangKy (TrangThai, HanDangKy)              -- job đóng quá hạn đăng ký
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ---------------------------------------------------------------------
 -- 6. KhoaSan: khóa một khung giờ cụ thể của sân (sửa chữa, giải đấu...)
 --    Không dùng cho khách đặt tại chỗ: trường hợp đó chủ sân tạo đơn (DatSan.Nguon = 'owner')
 CREATE TABLE KhoaSan (
@@ -188,11 +142,8 @@ CREATE TABLE KhoaSan (
   GioBatDau   TIME NOT NULL,
   GioKetThuc  TIME NOT NULL,
   LyDo        VARCHAR(255) NULL,
-  MaSuKien    INT UNSIGNED NULL COMMENT 'có giá trị = khóa do sự kiện (G7) tạo; không xóa tay ở màn Khóa sân',
   CONSTRAINT FK_KhoaSan_San FOREIGN KEY (MaSan) REFERENCES San(MaSan) ON DELETE CASCADE,
-  CONSTRAINT FK_KhoaSan_SuKien FOREIGN KEY (MaSuKien) REFERENCES SuKien(MaSuKien) ON DELETE CASCADE,
   CONSTRAINT CHK_KhoaSan_Gio CHECK (GioKetThuc > GioBatDau),
-  KEY IDX_KhoaSan_SuKien (MaSuKien),
   KEY IDX_KhoaSan_Khung (MaSan, NgayKhoa, GioBatDau, GioKetThuc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -278,7 +229,8 @@ CREATE TABLE DatSan (
   TrangThai           ENUM('pending_payment','confirmed','checked_in','completed','cancelled','expired')
                       NOT NULL DEFAULT 'pending_payment',
   HetHanGiuCho        DATETIME NULL COMMENT 'hết hạn giữ chỗ (tạo + 10 phút), chỉ đơn app',
-  NguoiHuy            ENUM('customer','owner','system') NULL,
+  KhongDenSan         TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = đơn app đã xác nhận nhưng khách KHÔNG check-in, hết giờ chơi → vẫn completed nhưng không được đánh giá (G16)',
+  NguoiHuy            ENUM('customer','owner','system','admin') NULL COMMENT 'admin = Admin từ chối thanh toán thay chủ sân (G11.A4)',
   LyDoHuy             VARCHAR(255) NULL,
   NgayHuy             DATETIME NULL,
   NgayTao             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -291,6 +243,7 @@ CREATE TABLE DatSan (
   CONSTRAINT CHK_DatSan_SoPhut    CHECK (SoPhut >= 30),
   UNIQUE KEY UQ_DatSan_MaDon (MaDon),
   KEY IDX_DatSan_KhachHang (MaKhachHang, TrangThai),
+  KEY IDX_DatSan_KhachHang_NgayTao (MaKhachHang, NgayTao),               -- G11.D4: Lịch đặt của khách xếp theo ngày tạo
   KEY IDX_DatSan_LichCoDinh (MaLichCoDinh),
   KEY IDX_DatSan_NhomDat (MaNhomDat),
   KEY IDX_DatSan_Khung (MaSan, NgayChoi, GioBatDau, GioKetThuc),  -- kiểm tra trùng lịch
@@ -347,12 +300,12 @@ CREATE TABLE HoanTien (
   LyDo              VARCHAR(255) NULL,
   TyLe              TINYINT UNSIGNED NULL COMMENT 'phần trăm hoàn (100/50/0...)',
   SoTien            DECIMAL(12,0) NOT NULL,
-  TrangThai         ENUM('waiting_info','processing','refunded','received','not_received','escalated') NOT NULL,
+  TrangThai         ENUM('waiting_info','processing','refunded','received','not_received','escalated','declined') NOT NULL COMMENT 'declined = chủ sân từ chối hoàn (G11.J12) / khoản hoàn bị chốt không hoàn (G11.K4)',
   TenNganHang       VARCHAR(100) NULL,
   MaNganHang        VARCHAR(20)  NULL,
   SoTaiKhoan        VARCHAR(30)  NULL,
   ChuTaiKhoan       VARCHAR(100) NULL,
-  HanHoan           DATETIME NULL COMMENT 'hạn chuyển hoàn = lúc tạo + refund_deadline_minutes_* theo HoanTien.Loai (phút, giờ máy chủ)',
+  HanHoan           DATETIME NULL COMMENT 'hạn chuyển hoàn = lúc tạo + refund_deadline_minutes_* theo HoanTien.Loai (phút, giờ máy chủ); đơn tự hủy quá hạn duyệt dùng refund_deadline_minutes_auto_cancel (G17)',
   AnhChungTu        VARCHAR(255) NULL COMMENT 'ảnh chuyển khoản hoàn (bắt buộc khi đánh dấu đã hoàn): /tep-tai-len/<tên>',
   MaNguoiHoan       INT UNSIGNED NULL COMMENT 'chủ sân hoặc Admin bấm đã hoàn',
   VaiTroHoan        ENUM('owner','admin') NULL,
@@ -362,6 +315,8 @@ CREATE TABLE HoanTien (
   GhiChuKhach       VARCHAR(255) NULL,
   NgayNhacHan       DATETIME NULL COMMENT 'đã nhắc chủ sân quá hạn lúc nào (nhắc 1 lần)',
   NgayLeoThang      DATETIME NULL,
+  LyDoTuChoi        VARCHAR(500) NULL COMMENT 'lý do chủ sân từ chối hoàn (G11.J12) hoặc lý do khoản hoàn bị chốt không hoàn (G11.K4)',
+  NgayTuChoi        DATETIME NULL,
   NgayTao           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   NgayCapNhat       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT FK_HoanTien_ThanhToan FOREIGN KEY (MaThanhToan) REFERENCES ThanhToan(MaThanhToan),
@@ -439,6 +394,7 @@ CREATE TABLE KhieuNai (
   MaChuSan       INT UNSIGNED NOT NULL,
   MaCoSo         INT UNSIGNED NOT NULL,
   Loai           ENUM('service','refund') NOT NULL DEFAULT 'service' COMMENT 'service = chủ sân chậm duyệt thanh toán; refund = chưa nhận được tiền hoàn (khi HanHoan đã qua)',
+  PhanLoai       VARCHAR(30) NULL COMMENT 'cham_duyet | chua_hoan_tien | tu_choi_thanh_toan | tu_choi_hoan_tien | khac (NULL = dòng cũ, suy ra từ Loai/đơn)',
   MaHoanTien     INT UNSIGNED NULL COMMENT 'khoản hoàn bị khiếu nại (Loai=refund)',
   GiaiDoan       ENUM('after_payment','at_cancel','after_cancel') NOT NULL COMMENT 'khách bấm khiếu nại ở màn nào',
   NoiDung        VARCHAR(1000) NOT NULL,
@@ -475,8 +431,8 @@ CREATE TABLE KhieuNai (
 CREATE TABLE Gay (
   MaGay          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   MaChuSan       INT UNSIGNED NOT NULL,
-  MaKhieuNai     INT UNSIGNED NULL COMMENT 'Nguồn vi phạm từ khiếu nại đặt sân; NULL nếu từ báo cáo sự kiện',
-  MaBaoCao       INT UNSIGNED NULL COMMENT 'Nguồn vi phạm từ báo cáo sự kiện; NULL nếu từ khiếu nại đặt sân',
+  MaKhieuNai     INT UNSIGNED NULL COMMENT 'Nguồn vi phạm từ khiếu nại đặt sân; NULL nếu từ báo cáo vi phạm',
+  MaBaoCao       INT UNSIGNED NULL COMMENT 'Nguồn vi phạm từ báo cáo vi phạm (BaoCaoViPham); NULL nếu từ khiếu nại đặt sân',
   TrangThai      ENUM('active','appealed','revoked') NOT NULL DEFAULT 'active',
   NgayTao        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   HetHieuLuc     DATETIME NULL COMMENT 'tùy chọn: gậy tự hết hiệu lực; NULL = không hết hạn',
@@ -502,8 +458,8 @@ CREATE TABLE KhangNghi (
   MaKhieuNai     INT UNSIGNED NOT NULL,
   MaGay          INT UNSIGNED NOT NULL,
   MaChuSan       INT UNSIGNED NOT NULL,
-  NoiDung        VARCHAR(1000) NOT NULL,
-  BangChung      VARCHAR(1500) NULL COMMENT 'JSON mảng đường dẫn 1–3 ảnh bằng chứng chủ sân đính kèm khi kháng nghị (G9.C)',
+  NoiDung        VARCHAR(3000) NOT NULL,
+  BangChung      VARCHAR(1500) NULL COMMENT 'JSON mảng đường dẫn 0–5 ảnh bằng chứng chủ sân đính kèm khi kháng nghị (không bắt buộc)',
   TrangThai      ENUM('pending','accepted','rejected','cancelled') NOT NULL DEFAULT 'pending',
   GhiChuQuanTri  VARCHAR(500) NULL,
   MaQuanTri      INT UNSIGNED NULL,
@@ -551,119 +507,16 @@ CREATE TABLE CheckIn (
   KEY IDX_CheckIn_San (MaSan, ThoiDiem)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- G7. HangMucSuKien: hạng mục của Giải đấu (vd "Đơn nam", "Đôi nam nữ"); LaDoi = 1 thì đăng ký phải có đồng đội
-CREATE TABLE HangMucSuKien (
-  MaHangMuc     INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  MaSuKien      INT UNSIGNED NOT NULL,
-  TenHangMuc    VARCHAR(100) NOT NULL,
-  LaDoi         TINYINT(1) NOT NULL DEFAULT 0,
-  SoLuongToiDa  SMALLINT UNSIGNED NOT NULL,
-  NgayTao       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT FK_HangMuc_SuKien FOREIGN KEY (MaSuKien) REFERENCES SuKien(MaSuKien) ON DELETE CASCADE,
-  CONSTRAINT CHK_HangMuc_SoLuong CHECK (SoLuongToiDa >= 1),
-  UNIQUE KEY UQ_HangMuc_Ten (MaSuKien, TenHangMuc)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- G7. DangKySuKien: 1 khách × 1 sự kiện (Giao lưu) hoặc × 1 hạng mục (Giải đấu), dùng lại dòng cũ khi đăng ký lại.
---    KhoaHangMuc = IFNULL(MaHangMuc,0) để UNIQUE chặn trùng cả khi MaHangMuc NULL (MySQL coi NULL ≠ NULL).
---    TrangThai: pending (chế độ duyệt, chưa chiếm chỗ) → accepted (chiếm chỗ) → cancelled | rejected.
---    Sự kiện có phí: accepted nhưng chưa trả vẫn chiếm chỗ đến hết ThanhToanSuKien.HanThanhToan, quá hạn thì job hủy (system).
-CREATE TABLE DangKySuKien (
-  MaDangKy       INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  MaSuKien       INT UNSIGNED NOT NULL,
-  MaHangMuc      INT UNSIGNED NULL,
-  KhoaHangMuc    INT UNSIGNED AS (IFNULL(MaHangMuc, 0)) STORED,
-  MaKhachHang    INT UNSIGNED NOT NULL,
-  TenKhach       VARCHAR(100) NOT NULL COMMENT 'lưu cứng tên lúc đăng ký',
-  SoDienThoai    VARCHAR(20)  NOT NULL COMMENT 'SĐT khách nhập lúc đăng ký',
-  GioiTinh       ENUM('male','female') NULL COMMENT 'giới tính khách khai lúc đăng ký (lưu cứng); NULL chỉ với dữ liệu cũ, đăng ký mới luôn có',
-  TrinhDoKhai    TINYINT UNSIGNED NULL COMMENT '1–8, khách tự khai; ngoài khoảng sự kiện chỉ cảnh báo',
-  TenDongDoi     VARCHAR(100) NULL COMMENT 'bắt buộc với hạng mục đôi',
-  SdtDongDoi     VARCHAR(20)  NULL,
-  TrangThai      ENUM('pending','accepted','cancelled','rejected') NOT NULL,
-  NguoiHuy       ENUM('customer','owner','system') NULL,
-  LyDo           VARCHAR(255) NULL COMMENT 'lý do từ chối / loại / hủy',
-  SoLanRut       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'số lần rút đăng ký của khách ở sự kiện này (tối đa 3)',
-  NgayDangKy     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  NgayXuLy       DATETIME NULL COMMENT 'lúc chủ sân chấp nhận / từ chối',
-  NgayHuy        DATETIME NULL,
-  NgayNhacNho    DATETIME NULL COMMENT 'đã gửi nhắc trước giờ diễn ra (chống gửi lặp)',
-  NgayTao        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  NgayCapNhat    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT FK_DangKySK_SuKien   FOREIGN KEY (MaSuKien)    REFERENCES SuKien(MaSuKien) ON DELETE CASCADE,
-  CONSTRAINT FK_DangKySK_HangMuc  FOREIGN KEY (MaHangMuc)   REFERENCES HangMucSuKien(MaHangMuc),
-  CONSTRAINT FK_DangKySK_Khach    FOREIGN KEY (MaKhachHang) REFERENCES NguoiDung(MaNguoiDung),
-  CONSTRAINT CHK_DangKySK_TrinhDo CHECK (TrinhDoKhai IS NULL OR TrinhDoKhai BETWEEN 1 AND 8),
-  UNIQUE KEY UQ_DangKySK_Khach (MaSuKien, KhoaHangMuc, MaKhachHang),
-  KEY IDX_DangKySK_SuKien (MaSuKien, TrangThai),
-  KEY IDX_DangKySK_HangMuc (MaHangMuc, TrangThai),
-  KEY IDX_DangKySK_Khach (MaKhachHang, TrangThai)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- G7. ThanhToanSuKien: phí sự kiện thu như đặt sân (QR vào TK chủ sân, khách gửi ảnh, chủ sân xác nhận đã nhận tiền).
---    Chỉ có dòng cho đăng ký của sự kiện có phí, tạo khi đăng ký thành accepted. Nền tảng không giữ/chuyển tiền.
---    pending: chờ khách chuyển + gửi ảnh | confirming: đã gửi ảnh, đợi chủ sân | success: chủ sân đã xác nhận
---    expired: quá HanThanhToan | cancelled: đăng ký/sự kiện bị hủy khi chưa trả
---    TrangThaiHoan: none | pending (đã trả mà đăng ký/sự kiện bị hủy: chủ sân tự chuyển khoản hoàn) | refunded
-CREATE TABLE ThanhToanSuKien (
-  MaThanhToan         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  MaDangKy            INT UNSIGNED NOT NULL,
-  SoTien              DECIMAL(12,0) NOT NULL COMMENT 'lưu cứng = SuKien.Phi lúc chấp nhận',
-  PhiNenTang          DECIMAL(12,0) NOT NULL DEFAULT 0 COMMENT 'hoa hồng hệ thống theo event_commission_rate, lưu cứng (mặc định 0)',
-  TienChuSan          DECIMAL(12,0) NOT NULL DEFAULT 0 COMMENT '= SoTien - PhiNenTang',
-  TrangThai           ENUM('pending','confirming','success','expired','cancelled') NOT NULL DEFAULT 'pending',
-  NoiDungChuyenKhoan  VARCHAR(100) NULL COMMENT 'nội dung chuyển khoản để đối chiếu',
-  HanThanhToan        DATETIME NULL COMMENT 'hạn khách chuyển + gửi ảnh (event_payment_hold_minutes, mặc định 10 phút)',
-  HanXacNhan          DATETIME NULL COMMENT 'hạn chủ sân xác nhận sau khi khách gửi ảnh',
-  NgayBatDauThanhToan DATETIME NULL COMMENT 'lúc khách bấm Xác nhận & thanh toán: bắt đầu đếm ngược event_payment_hold_minutes (10 phút); NULL = chưa bắt đầu',
-  LyDoLoi             VARCHAR(255) NULL COMMENT 'lý do chủ sân từ chối ảnh',
-  NgayGuiAnh          DATETIME NULL,
-  MaNguoiXacNhan      INT UNSIGNED NULL,
-  NgayThanhToan       DATETIME NULL COMMENT 'thời điểm chủ sân xác nhận',
-  TrangThaiHoan       ENUM('none','pending','refunded') NOT NULL DEFAULT 'none',
-  SoTienHoan          DECIMAL(12,0) NULL COMMENT 'số tiền chủ sân cần hoàn khi khách tự hủy theo chính sách hoàn tiền; NULL = hoàn toàn bộ SoTien',
-  MaNganHangHoan      VARCHAR(20)  NULL COMMENT 'mã VietQR ngân hàng khách nhận hoàn (bắt buộc nhập khi khách hủy có hoàn)',
-  TenNganHangHoan     VARCHAR(100) NULL,
-  SoTaiKhoanHoan      VARCHAR(30)  NULL,
-  ChuTaiKhoanHoan     VARCHAR(100) NULL,
-  NgayHoan            DATETIME NULL,
-  NgayTao             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  NgayCapNhat         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT FK_TTSK_DangKy   FOREIGN KEY (MaDangKy)       REFERENCES DangKySuKien(MaDangKy) ON DELETE CASCADE,
-  CONSTRAINT FK_TTSK_NguoiXN  FOREIGN KEY (MaNguoiXacNhan) REFERENCES NguoiDung(MaNguoiDung),
-  UNIQUE KEY UQ_TTSK_DangKy (MaDangKy),
-  KEY IDX_TTSK_TrangThai (TrangThai, HanThanhToan),
-  KEY IDX_TTSK_Hoan (TrangThaiHoan)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- G7. ChungTuSuKien: ảnh chuyển khoản khách gửi (mỗi lần gửi 1 dòng, tối đa 5 ảnh/đăng ký), cùng dạng ChungTuThanhToan
-CREATE TABLE ChungTuSuKien (
-  MaChungTu       INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  MaThanhToan     INT UNSIGNED NOT NULL,
-  SoTien          DECIMAL(12,0) NULL COMMENT 'số tiền phải chuyển của lần gửi này (backend lấy từ ThanhToanSuKien)',
-  ThoiDiemChuyen  DATETIME NULL COMMENT 'giờ chuyển khoản trên biên lai (khách nhập, tùy chọn, ≤ giờ máy chủ)',
-  NgayGui         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  Anh             VARCHAR(255) NOT NULL COMMENT 'đường dẫn tương đối /tep-tai-len/<tên file>',
-  MaBamAnh        CHAR(64) NOT NULL COMMENT 'SHA-256 nội dung ảnh',
-  KetQua          ENUM('pending','accepted','rejected') NOT NULL DEFAULT 'pending',
-  MaNguoiDuyet    INT UNSIGNED NULL,
-  NgayDuyet       DATETIME NULL,
-  LyDo            VARCHAR(255) NULL COMMENT 'lý do từ chối',
-  CONSTRAINT FK_ChungTuSK_ThanhToan  FOREIGN KEY (MaThanhToan)  REFERENCES ThanhToanSuKien(MaThanhToan) ON DELETE CASCADE,
-  CONSTRAINT FK_ChungTuSK_NguoiDuyet FOREIGN KEY (MaNguoiDuyet) REFERENCES NguoiDung(MaNguoiDung),
-  KEY IDX_ChungTuSK_ThanhToan (MaThanhToan),
-  KEY IDX_ChungTuSK_Bam (MaBamAnh)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- G7. BaoCaoViPham: khách báo cáo vi phạm; mỗi người báo mỗi đối tượng 1 lần. Hiện chỉ LoaiDoiTuong = 'event'.
---    HanhDong (khi upheld): none | hide (ẩn) | cancel (hủy sự kiện). CongViPham = 1: cộng vào SoLanViPham của chủ sân (chờ chốt #4).
+-- BaoCaoViPham: khách báo cáo bài tìm người / đội nhóm (player_post | team); mỗi người báo mỗi đối tượng 1 lần.
+--    LoaiDoiTuong = 'event' và LyDo = 'slow_approval' là DI SẢN của tính năng Sự kiện đã gỡ (migration-g12): chỉ còn các dòng cũ
+--    mà Gay.MaBaoCao tham chiếu để giữ lịch sử vi phạm của chủ sân; app/API không tạo mới.
+--    HanhDong: none | hide (ẩn) | remove (xóa) (| cancel: di sản). CongViPham = 1: cộng vào SoLanViPham của chủ sân.
 CREATE TABLE BaoCaoViPham (
   MaBaoCao         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   MaNguoiBaoCao    INT UNSIGNED NOT NULL,
   LoaiDoiTuong     ENUM('event') NOT NULL DEFAULT 'event',
   MaDoiTuong       INT UNSIGNED NOT NULL,
-  LyDo             ENUM('misleading','fraud','inappropriate','other','slow_approval') NOT NULL COMMENT 'slow_approval = khách khiếu nại chủ sân duyệt chậm phí sự kiện',
+  LyDo             ENUM('misleading','fraud','inappropriate','other','slow_approval','spam','harassment') NOT NULL COMMENT 'spam/harassment = báo cáo bài/nhóm cộng đồng (G11.A1); slow_approval = di sản của tính năng Sự kiện đã gỡ (chỉ còn dòng cũ)',
   NoiDung          VARCHAR(500) NULL,
   TrangThai        ENUM('pending','upheld','dismissed') NOT NULL DEFAULT 'pending',
   HanhDong         ENUM('none','hide','cancel') NULL,
@@ -695,15 +548,11 @@ CREATE TABLE ThongBao (
                        'review_reminder',
                        'refund_reminder','refund_escalated','refund_received','refund_not_received',
                        'hold_expiring','confirm_expiring','checkin_success',
-                       'event_registered','event_accepted','event_rejected','event_removed',
-                       'event_updated','event_cancelled','event_reminder','event_hidden',
-                       'event_payment_submitted','event_payment_confirmed','event_payment_rejected',
-                       'event_payment_expired',
-                       'refund_expiring','booking_moved','payment_auto_confirmed')
+                                              'refund_expiring','booking_moved','payment_auto_confirmed')
                   NOT NULL,
   TieuDe          VARCHAR(150) NOT NULL,
   NoiDung         VARCHAR(500) NOT NULL,
-  LoaiThamChieu   ENUM('booking','payment','venue','complaint','event','registration') NULL COMMENT 'để app/web điều hướng khi bấm vào',
+  LoaiThamChieu   ENUM('booking','payment','venue','complaint') NULL COMMENT 'để app/web điều hướng khi bấm vào',
   MaThamChieu     INT UNSIGNED NULL,
   DaDoc           TINYINT(1) NOT NULL DEFAULT 0,
   KhoaChongTrung  VARCHAR(100) NULL,
@@ -760,6 +609,7 @@ CREATE TABLE IF NOT EXISTS ThanhVienPhong (
   TrangThai ENUM('active','left','removed') NOT NULL DEFAULT 'active',
   NgayVao DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   NgayRoi DATETIME NULL,
+  MaTinDaDoc INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Mã tin lớn nhất đã đọc trong phòng (G18)',
   PRIMARY KEY (MaPhong, MaNguoiDung),
   KEY IDX_ThanhVienPhong_NguoiDung (MaNguoiDung, TrangThai),
   CONSTRAINT FK_ThanhVienPhong_Phong FOREIGN KEY (MaPhong) REFERENCES PhongChat(MaPhong) ON DELETE CASCADE,
@@ -793,6 +643,9 @@ CREATE TABLE IF NOT EXISTS BaiTimNguoi (
   KhuVuc VARCHAR(150) NOT NULL,
   ChiPhi VARCHAR(100) NULL,
   MaDatSan INT UNSIGNED NULL,
+  MaCoSo INT UNSIGNED NULL COMMENT 'cơ sở của buổi chơi; vị trí bài = vị trí cơ sở',
+  TenSan VARCHAR(255) NULL COMMENT 'tên các sân (chữ hiển thị)',
+  LyDoDong VARCHAR(20) NULL COMMENT 'du_nguoi | huy_bo',
   AnhBia VARCHAR(255) NULL,
   TrangThai ENUM('open','full','closed','ended','cancelled','hidden','removed') NOT NULL DEFAULT 'open',
   LyDoGo VARCHAR(500) NULL,
@@ -803,10 +656,12 @@ CREATE TABLE IF NOT EXISTS BaiTimNguoi (
   CONSTRAINT FK_BaiTimNguoi_NguoiTao FOREIGN KEY (MaNguoiTao) REFERENCES NguoiDung(MaNguoiDung),
   CONSTRAINT FK_BaiTimNguoi_Phong FOREIGN KEY (MaPhong) REFERENCES PhongChat(MaPhong),
   CONSTRAINT FK_BaiTimNguoi_DatSan FOREIGN KEY (MaDatSan) REFERENCES DatSan(MaDatSan),
+  CONSTRAINT FK_BaiTimNguoi_CoSo FOREIGN KEY (MaCoSo) REFERENCES CoSo(MaCoSo),
   CONSTRAINT FK_BaiTimNguoi_NguoiGo FOREIGN KEY (MaNguoiGo) REFERENCES NguoiDung(MaNguoiDung),
   UNIQUE KEY UQ_BaiTimNguoi_Phong (MaPhong),
   KEY IDX_BaiTimNguoi_DanhSach (TrangThai, NgayChoi, NgayTao),
   KEY IDX_BaiTimNguoi_NguoiTao (MaNguoiTao, TrangThai),
+  KEY IDX_BaiTimNguoi_CoSo (MaCoSo),
   CONSTRAINT CHK_BaiTimNguoi_TrinhDo CHECK (TrinhDoTu BETWEEN 1 AND 8 AND TrinhDoDen BETWEEN 1 AND 8 AND TrinhDoTu <= TrinhDoDen),
   CONSTRAINT CHK_BaiTimNguoi_SoNguoi CHECK (SoNguoiCan BETWEEN 1 AND 20),
   CONSTRAINT CHK_BaiTimNguoi_Gio CHECK (GioKetThuc > GioBatDau)
@@ -829,6 +684,7 @@ CREATE TABLE IF NOT EXISTS DoiNhom (
   LyDoGo VARCHAR(500) NULL,
   MaNguoiGo INT UNSIGNED NULL,
   NgayGo DATETIME NULL,
+  LyDoDong VARCHAR(20) NULL COMMENT 'du_nguoi | huy_bo',
   NgayTao DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   NgayCapNhat DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT FK_DoiNhom_TruongNhom FOREIGN KEY (MaTruongNhom) REFERENCES NguoiDung(MaNguoiDung),
@@ -858,7 +714,7 @@ CREATE TABLE IF NOT EXISTS YeuCauVaoDoi (
 
 -- Mỗi người chỉ được một báo cáo trên mỗi đối tượng; UNIQUE hiện hữu được giữ nguyên.
 ALTER TABLE BaoCaoViPham
-  MODIFY LoaiDoiTuong ENUM('event','player_post','team') NOT NULL DEFAULT 'event',
+  MODIFY LoaiDoiTuong ENUM('event','player_post','team') NOT NULL DEFAULT 'player_post',
   MODIFY TrangThai ENUM('pending','upheld','dismissed','rejected') NOT NULL DEFAULT 'pending',
   MODIFY HanhDong ENUM('none','hide','cancel','remove') NULL;
 
@@ -885,13 +741,13 @@ ALTER TABLE ThongBao
     'refund_requested','refund_completed','complaint_received','complaint_resolved','owner_warning','owner_banned',
     'review_received','review_replied','review_hidden','review_sent','review_reminder',
     'refund_reminder','refund_escalated','refund_received','refund_not_received','hold_expiring','confirm_expiring','checkin_success',
-    'event_registered','event_accepted','event_rejected','event_removed','event_updated','event_cancelled','event_reminder','event_hidden',
-    'event_payment_submitted','event_payment_confirmed','event_payment_rejected','event_payment_expired',
     'post_joined','post_left','post_cancelled','post_ended','member_removed',
     'team_request','team_accepted','team_rejected','team_disbanded','team_owner_changed',
-    'community_hidden','community_removed','report_processed'
+    'community_hidden','community_removed','report_processed',
+    'refund_expiring','booking_moved','payment_auto_confirmed',
+    'payment_auto_cancelled','refund_declined'
   ) NOT NULL,
-  MODIFY LoaiThamChieu ENUM('booking','payment','venue','complaint','event','registration','player_post','team') NULL;
+  MODIFY LoaiThamChieu ENUM('booking','payment','venue','complaint','player_post','team') NULL;
 
 INSERT INTO CauHinhHeThong (KhoaCauHinh, GiaTri, MoTa) VALUES
  ('community_max_open_posts','5','Số bài tìm người đang mở tối đa mỗi người'),

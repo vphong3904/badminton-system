@@ -2,7 +2,7 @@
 // đang mở tự tải lại — không phải sửa từng controller. Gắn một lần ở app.js, trước các route.
 // Phát lúc `finish` nên service đã commit xong. Chưa khởi tạo Socket.IO (test, script) → no-op.
 // Chat / cộng đồng / thông báo đã có sự kiện riêng nên bỏ qua; đơn đặt sân đã có `dat-san:cap-nhat` + `lich-san:doi`.
-const { phatDuLieuDoi, phatDangKySuKienDoi, phatSuKienDoi, phatKhieuNaiDoi, phatDanhGiaDoi } = require('./duLieu');
+const { phatDuLieuDoi, phatKhieuNaiDoi, phatDanhGiaDoi } = require('./duLieu');
 const { phatCapNhatDatSan } = require('./datSan');
 const { pool } = require('../config/db');
 const { layIo } = require('./phat');
@@ -10,7 +10,6 @@ const { layIo } = require('./phat');
 const BO_QUA = /\/(chat|tim-nguoi|doi-nhom|cong-dong|thong-bao|tai-khoan)(\/|$)|\/chu-san\/dang-ky(\/|$)/;
 // khop → loai; chung: thay đổi công khai (ai đang mở app cũng thấy); admin: báo phòng Admin.
 const QUY_TAC = [
-  { khop: /\/(dang-ky-su-kien|su-kien)(\/|$)/, loai: 'su-kien', chung: true },
   { khop: /\/khoa-san(\/|$)/, loai: 'lich', chung: true },
   { khop: /\/(co-so|san|bang-gia)(\/|$)/, loai: 'co-so', chung: true },
   { khop: /\/danh-gia(\/|$)/, loai: 'danh-gia', chung: true },
@@ -27,8 +26,6 @@ function thamSoTuUrl(duongDan) {
   const lay = (re) => { const r = duongDan.match(re); return r ? r[1] : undefined; };
   const laKhach = /\/khach\//.test(duongDan);
   return {
-    maDangKy: lay(/\/dang-ky-su-kien\/(\d+)/),
-    maSuKien: lay(/(?:^|\/)su-kien\/(\d+)/),
     maDatSan: lay(/\/dat-san\/(\d+)/),
     maCoSo: lay(/\/co-so\/(\d+)/),
     maHoanTien: laKhach ? lay(/\/hoan-tien\/(\d+)/) : undefined,
@@ -40,9 +37,6 @@ function thamSoTuUrl(duongDan) {
 }
 
 async function phatDoiTac(p, duongDan) {
-  // Sự kiện: khách ↔ chủ sân
-  if (p.maDangKy) await phatDangKySuKienDoi(p.maDangKy);
-  else if (p.maSuKien && /\/dang-ky(\/|$)/.test(duongDan)) await phatSuKienDoi(p.maSuKien);
   // Hoàn tiền: khách ↔ chủ sân ↔ Admin (cập nhật đơn của cả hai bên)
   if (p.maHoanTien) {
     const [[h]] = await pool.query('SELECT MaDatSan AS maDatSan FROM HoanTien WHERE MaHoanTien=?', [p.maHoanTien]);
@@ -76,8 +70,6 @@ function tuDongPhat(yeuCau, phanHoi, tiep) {
     const ma = {
       hanhDong: yeuCau.method,
       maCoSo: so(thamSo.maCoSo ?? yeuCau.body?.maCoSo),
-      maSuKien: so(thamSo.maSuKien),
-      maDangKy: so(thamSo.maDangKy),
       maDatSan: so(thamSo.maDatSan),
     };
     try {

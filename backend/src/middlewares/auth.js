@@ -34,6 +34,24 @@ const xacThucNguoiDung = xuLyBatDongBo(async (yeuCau, _phanHoi, goiTiep) => {
   goiTiep();
 });
 
+// Xác thực TÙY CHỌN cho các API công khai (khách chưa đăng nhập vẫn xem được).
+// - Không có header Authorization → bỏ qua, yeuCau.nguoiDung = undefined.
+// - Có token hợp lệ → gắn yeuCau.nguoiDung để API trả thêm thông tin riêng (vd: vai trò của tôi trong nhóm).
+// - Token sai/hết hạn/tài khoản bị khóa → coi như khách (không trả 401 để người xem công khai không bị đẩy ra đăng nhập).
+// Lỗi hệ thống (vd: mất kết nối DB) vẫn được ném ra như bình thường.
+const xacThucTuyChon = xuLyBatDongBo(async (yeuCau, _phanHoi, goiTiep) => {
+  const ketQuaUyQuyen = /^Bearer\s+(.+)$/i.exec(yeuCau.headers.authorization || '');
+  if (ketQuaUyQuyen) {
+    try {
+      const { nguoiDung } = await xacThucToken(ketQuaUyQuyen[1]);
+      yeuCau.nguoiDung = nguoiDung;
+    } catch (loi) {
+      if (!(loi instanceof AppError)) throw loi;
+    }
+  }
+  goiTiep();
+});
+
 const kiemTraVaiTro = (...cacVaiTro) => (yeuCau, _phanHoi, goiTiep) =>
   cacVaiTro.includes(yeuCau.nguoiDung?.vaiTro)
     ? goiTiep()
@@ -55,4 +73,4 @@ const kiemTraChuSanDaDuyet = xuLyBatDongBo(async (yeuCau, _phanHoi, goiTiep) => 
   goiTiep();
 });
 
-module.exports = { xacThucToken, xacThucNguoiDung, kiemTraVaiTro, kiemTraChuSanDaDuyet };
+module.exports = { xacThucToken, xacThucNguoiDung, xacThucTuyChon, kiemTraVaiTro, kiemTraChuSanDaDuyet };

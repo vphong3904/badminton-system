@@ -5,6 +5,9 @@ const {taiAnhCongDong}=require('../middlewares/upload');
 router.use(xacThucNguoiDung,kiemTraVaiTro('customer'));
 // Tải ảnh bìa bài tìm người / ảnh đại diện nhóm: gọi lúc bấm Lưu, trả {duongDan} để gửi kèm khi tạo/sửa.
 router.post('/cong-dong/anh',taiAnhCongDong.single('tepAnh'),c.taiAnh);
+router.get('/cong-dong/don-dat-san',c.donDatSanChoBai);
+router.get('/cong-dong/co-so',c.timCoSoChoBai);
+router.get('/cong-dong/co-so/:maCoSo/san',c.cacSanCuaCoSo);
 // Của tôi phải đứng trước /:id để tránh bị hiểu là mã.
 router.get('/tim-nguoi/cua-toi',c.cuaToiBai);
 router.get('/tim-nguoi',c.lietKeBai);

@@ -5,9 +5,11 @@ const { guiThongBao, guiChoQuanTri, rutGonVanBan, giaiPhongKhoaNhac } = require(
 const nhatKy = require('./nhatKyService');
 const { layCauHinhSo } = require('./cauHinhService');
 const { dinhDangTien } = require('./notificationService');
-const suKienAdmin = require('./suKienAdminService');
 const sanCoSo = require('./sanCoSoService');
 const { ngatKetNoiNguoiDung } = require('../realtime/phat');
+const hoanTienService = require('./hoanTienService');
+const chungTuService = require('./chungTuService');
+const { LY_DO_HUY_QUA_HAN_DUYET, DA_THANH_TOAN } = require('../utils/trangThaiDon');
 
 const GIO_HAN_HOAN_LAI_MAC_DINH = 24;
 // Hạn chủ sân phản hồi/giải trình khiếu nại (giờ). Quá hạn mà chưa phản hồi → Admin thấy cờ "quá hạn phản hồi" và có thể xử lý ngay.
@@ -47,14 +49,67 @@ async function demGayHieuLuc(ketNoi, maChuSan) {
 }
 
 // Có 2 loại khiếu nại (mỗi đơn tối đa 1 khiếu nại mỗi loại):
-//  - 'service': chủ sân CHẬM DUYỆT thanh toán (khách đã gửi ảnh mà chủ sân chưa xác nhận quá `ThanhToan.HanXacNhan`).
-//    Đơn chủ sân ĐÃ duyệt thanh toán thì KHÔNG khiếu nại được nữa.
-//  - 'refund': khoản hoàn đã quá `HoanTien.HanHoan` mà chủ sân chưa hoàn → "Chưa nhận được tiền hoàn".
+//  - 'service' (G11.J6 + G11.K1), chỉ nhận 2 loại đơn:
+//      (a) đơn "Đã tự động hủy" vì chủ sân KHÔNG DUYỆT KỊP hạn (DatSan cancelled + NguoiHuy='system' + LyDoHuy='Qua han duyet') → "[Chậm duyệt]";
+//      (b) đơn bị CHỦ SÂN từ chối thanh toán (DatSan cancelled + NguoiHuy='owner' + ThanhToan 'failed') → "[Từ chối thanh toán]"
+//          (Admin chấp nhận = đánh gậy chủ sân + buộc hoàn 100%, xem xuLyKhieuNai). NguoiHuy='admin' → 400 (Q23).
+//    Đơn còn chờ duyệt (confirming) KHÔNG khiếu nại được: quá hạn thì job tự hủy trong ≤ 1 phút (G11.J4).
+//  - 'refund': khoản hoàn đã quá `HoanTien.HanHoan` mà chủ sân chưa hoàn, hoặc chủ sân TỪ CHỐI hoàn (declined, G11.J13) → khiếu nại ngay.
+// G14 + G17.E: PHÂN LOẠI khiếu nại = lý do khách chọn trong form khiếu nại duy nhất của app (6 lý do, thứ tự hiển thị như dưới):
+//   cham_duyet / tu_choi_thanh_toan / khac            → Loai='service' (mỗi đơn 1 khiếu nại loại này)
+//   tu_choi_hoan_tien / da_hoan_chua_nhan / chua_hoan_tien → Loai='refund'  (mỗi đơn 1 khiếu nại loại này)
+// Nhãn hiển thị (đã đổi ở G17.E cho dễ hiểu; MÃ lưu DB giữ nguyên để không phải migration):
+//   cham_duyet         = "Chủ sân chậm duyệt"            — đơn bị hệ thống tự hủy do chủ sân không duyệt kịp
+//   tu_choi_hoan_tien  = "Chủ sân từ chối hoàn tiền"     — chủ sân bấm từ chối hoàn (declined)
+//   da_hoan_chua_nhan  = "Chưa nhận được tiền hoàn"      — MỚI: chủ sân báo đã hoàn (refunded, có ảnh chứng từ) nhưng khách chưa nhận
+//   tu_choi_thanh_toan = "Đã thanh toán nhưng bị từ chối" — chủ sân từ chối ảnh chuyển khoản (đơn hủy, ThanhToan failed)
+//   chua_hoan_tien     = "Chủ sân chậm hoàn tiền"        — khoản hoàn đã quá HanHoan mà chủ sân chưa hoàn
+//   khac               = "Lý do khác"
+// 'khac' nhận mọi đơn đặt qua app ĐÃ THANH TOÁN hoặc bị tự hủy quá hạn duyệt (xem coTheKhieuNai ở customerService); không kích hoạt luồng buộc hoàn 100%.
+const PHAN_LOAI = {
+  cham_duyet: { nhan: 'Chủ sân chậm duyệt', tienTo: '[Chậm duyệt]' },
+  tu_choi_hoan_tien: { nhan: 'Chủ sân từ chối hoàn tiền', tienTo: '[Hoàn tiền]' },
+  da_hoan_chua_nhan: { nhan: 'Chưa nhận được tiền hoàn', tienTo: '[Hoàn tiền]' },
+  tu_choi_thanh_toan: { nhan: 'Đã thanh toán nhưng bị từ chối', tienTo: '[Từ chối thanh toán]' },
+  chua_hoan_tien: { nhan: 'Chủ sân chậm hoàn tiền', tienTo: '[Hoàn tiền]' },
+  khac: { nhan: 'Lý do khác', tienTo: '[Khác]' },
+};
+const DANH_SACH_PHAN_LOAI = Object.keys(PHAN_LOAI);
+const PHAN_LOAI_HOAN_TIEN = ['chua_hoan_tien', 'tu_choi_hoan_tien', 'da_hoan_chua_nhan'];
+// Nội dung lưu = nhãn lý do + (mô tả của khách nếu có). Mô tả tùy chọn, riêng 'khac' bắt buộc (validators/customer.js).
+const ghepNoiDungKhieuNai = (phanLoai, moTa) => {
+  const nhan = PHAN_LOAI[phanLoai].nhan;
+  const chu = String(moTa || '').trim();
+  return chu ? `${nhan}: ${chu}` : nhan;
+};
+// Phân loại + loại vụ việc suy từ dữ liệu (dòng cũ chưa có PhanLoai): dùng chung cho danh sách khách / chủ sân / Admin.
+const SQL_PHAN_LOAI = `COALESCE(k.PhanLoai, CASE WHEN k.Loai='refund' THEN 'chua_hoan_tien' WHEN d.NguoiHuy='owner' THEN 'tu_choi_thanh_toan' ELSE 'cham_duyet' END)`;
+const SQL_LOAI_VU_VIEC = `CASE WHEN k.PhanLoai='khac' THEN 'khac' WHEN k.Loai='refund' THEN 'hoan_tien' WHEN d.NguoiHuy='owner' THEN 'tu_choi_thanh_toan' ELSE 'cham_duyet' END`;
 
-async function guiKhieuNai(maKhachHang, maDatSan, { noiDung, giaiDoan }) {
+// Cổng DUY NHẤT khách gửi khiếu nại (POST /khach/dat-san/:maDatSan/khieu-nai).
+// Có `phanLoai` (app mới): hai loại hoàn tiền chuyển sang luồng khoản hoàn của đơn; các loại còn lại là khiếu nại chủ sân.
+// Không có `phanLoai` (app cũ): giữ cách cũ, tự suy từ trạng thái đơn.
+async function guiKhieuNai(maKhachHang, maDatSan, { noiDung, moTa, phanLoai }) {
+  if (phanLoai !== undefined && !PHAN_LOAI[phanLoai]) throw AppError.duLieuKhongHopLe('Vui lòng chọn lý do khiếu nại.');
+  const noiDungGoc = phanLoai ? ghepNoiDungKhieuNai(phanLoai, moTa) : noiDung;
+  if (PHAN_LOAI_HOAN_TIEN.includes(phanLoai)) {
+    const [[ht]] = await pool.query(
+      `SELECT h.MaHoanTien AS maHoanTien FROM HoanTien h JOIN DatSan d ON d.MaDatSan=h.MaDatSan
+       WHERE h.MaDatSan=? AND d.MaKhachHang=? ORDER BY h.MaHoanTien DESC LIMIT 1`, [maDatSan, maKhachHang]);
+    if (!ht) {
+      throw AppError.duLieuKhongHopLe(
+        'Đơn này chưa có khoản hoàn tiền nên chưa khiếu nại việc hoàn tiền được. Bạn hãy chọn lý do khác phù hợp hơn.');
+    }
+    return guiKhieuNaiHoanTien(maKhachHang, ht.maHoanTien, { lyDo: noiDungGoc, phanLoai });
+  }
+  return guiKhieuNaiChuSan(maKhachHang, maDatSan, { noiDungGoc, phanLoai });
+}
+
+async function guiKhieuNaiChuSan(maKhachHang, maDatSan, { noiDungGoc, phanLoai }) {
   return thucHienGiaoDich(async (ketNoi) => {
     const [[don]] = await ketNoi.query(
       `SELECT d.MaDatSan AS maDatSan, d.MaDon AS maDon, d.TrangThai AS trangThai, d.TenKhach AS tenKhach,
+         d.NguoiHuy AS nguoiHuy, d.LyDoHuy AS lyDoHuy,
          DATE_FORMAT(d.NgayChoi, '%d/%m/%Y') AS ngayChoi, TIME_FORMAT(d.GioBatDau, '%H:%i') AS gioBatDau,
          TIME_FORMAT(d.GioKetThuc, '%H:%i') AS gioKetThuc,
          s.TenSan AS tenSan, cs.MaCoSo AS maCoSo, cs.TenCoSo AS tenCoSo, cs.MaChuSan AS maChuSan,
@@ -64,43 +119,59 @@ async function guiKhieuNai(maKhachHang, maDatSan, { noiDung, giaiDoan }) {
       [maDatSan, maKhachHang]);
     if (!don) throw AppError.khongTimThay('Không tìm thấy đơn đặt sân');
 
-    // G9.C8: đơn đã gửi ảnh và đang chờ chủ sân duyệt: chỉ được khiếu nại sau khi QUÁ HanXacNhan thật → "Chậm duyệt".
+    // Trạng thái thanh toán của đợt (đơn lịch cố định dùng chung 1 thanh toán của buổi đầu).
     const [[thanhToan]] = await ketNoi.query(
-      `SELECT t.TrangThai AS trangThai,
-         DATE_FORMAT(t.HanXacNhan, '%H:%i %d/%m/%Y') AS hanXacNhan,
-         (t.HanXacNhan IS NOT NULL AND t.HanXacNhan < NOW()) AS daQuaHan
+      `SELECT t.TrangThai AS trangThai, t.SoTien AS soTien, t.LyDoLoi AS lyDoLoi
        FROM DatSan d JOIN ThanhToan t ON t.MaDatSan=CASE
          WHEN d.MaLichCoDinh IS NULL THEN COALESCE(d.MaNhomDat, d.MaDatSan)
          ELSE (SELECT MIN(d2.MaDatSan) FROM DatSan d2 WHERE d2.MaLichCoDinh=d.MaLichCoDinh)
        END
        WHERE d.MaDatSan=?`, [maDatSan]);
-    const dangChoDuyet = thanhToan?.trangThai === 'confirming';
-    if (dangChoDuyet && !Number(thanhToan.daQuaHan)) {
-      throw AppError.duLieuKhongHopLe(
-        `Chủ sân vẫn còn trong thời gian xác nhận${thanhToan.hanXacNhan ? ` (đến ${thanhToan.hanXacNhan})` : ''}. `
-        + 'Nếu quá hạn mà chủ sân chưa duyệt, bạn có thể khiếu nại.');
+    const daTuHuyQuaHan = don.trangThai === 'cancelled' && don.nguoiHuy === 'system' && don.lyDoHuy === LY_DO_HUY_QUA_HAN_DUYET;
+    const biAdminTuChoi = don.trangThai === 'cancelled' && don.nguoiHuy === 'admin' && thanhToan?.trangThai === 'failed';
+    const biChuSanTuChoi = don.trangThai === 'cancelled' && don.nguoiHuy === 'owner' && thanhToan?.trangThai === 'failed';
+    if (biAdminTuChoi) {
+      throw AppError.duLieuKhongHopLe('Đơn này do quản trị viên từ chối thanh toán nên không khiếu nại chủ sân được.');
     }
-    if (!dangChoDuyet) {
+    // G17.E: khách CHỈ khiếu nại được khi đã thanh toán (đã gửi ảnh chuyển khoản/được duyệt/bị từ chối...) hoặc đơn bị hệ thống tự hủy
+    // do quá hạn duyệt. Đơn mới giữ chỗ chưa thanh toán (ThanhToan 'pending'/'expired') KHÔNG khiếu nại được — app không hiện nút.
+    if (!daTuHuyQuaHan && !DA_THANH_TOAN.includes(thanhToan?.trangThai)) {
+      throw AppError.duLieuKhongHopLe('Đơn này chưa thanh toán nên chưa khiếu nại được. Bạn chỉ khiếu nại được sau khi đã thanh toán, hoặc khi đơn bị tự động hủy do chủ sân duyệt quá hạn.');
+    }
+    // G14: kiểm lý do khách chọn có khớp trạng thái đơn không; 'khac' không bị ràng buộc thêm.
+    if (phanLoai === 'cham_duyet' && !daTuHuyQuaHan) {
+      throw AppError.duLieuKhongHopLe('Đơn này không bị tự động hủy vì chủ sân chậm duyệt. Bạn hãy chọn đúng lý do, hoặc chọn "Lý do khác".');
+    }
+    if (phanLoai === 'tu_choi_thanh_toan' && !biChuSanTuChoi) {
+      throw AppError.duLieuKhongHopLe('Chủ sân chưa từ chối thanh toán của đơn này. Bạn hãy chọn đúng lý do, hoặc chọn "Lý do khác".');
+    }
+    if (!phanLoai && !daTuHuyQuaHan && !biChuSanTuChoi) {
       throw AppError.duLieuKhongHopLe(
-        'Chỉ khiếu nại được khi chủ sân chưa duyệt thanh toán quá hạn. '
+        'Chỉ khiếu nại được khi đơn đã tự động hủy vì chủ sân không duyệt kịp hạn, hoặc khi chủ sân từ chối thanh toán của bạn. '
         + 'Nếu bạn huỷ đơn mà chưa nhận được tiền hoàn, hãy dùng nút "Chưa nhận được tiền hoàn".');
     }
-    const chamDuyet = dangChoDuyet;
-    const noiDungLuu = chamDuyet && !noiDung.startsWith('[Chậm duyệt]') ? `[Chậm duyệt] ${noiDung}` : noiDung;
     const [[daCo]] = await ketNoi.query(
       "SELECT MaKhieuNai AS maKhieuNai FROM KhieuNai WHERE MaDatSan=? AND Loai='service'", [maDatSan]);
     if (daCo) throw AppError.biTrung('Bạn đã khiếu nại đơn này rồi.');
 
-    // Màn hình xuất phát do server suy ra từ trạng thái đơn; FE chỉ phân biệt "ngay khi huỷ" với "đơn đã huỷ".
-    const giaiDoanLuu = don.trangThai === 'cancelled'
-      ? (giaiDoan === 'at_cancel' ? 'at_cancel' : 'after_cancel')
-      : 'after_payment';
+    // Phân loại cuối cùng (app cũ không gửi → suy từ trạng thái đơn như trước).
+    const loaiLuu = phanLoai || (biChuSanTuChoi ? 'tu_choi_thanh_toan' : 'cham_duyet');
+    const laTuChoi = loaiLuu === 'tu_choi_thanh_toan';
+    const laKhac = loaiLuu === 'khac';
+    const noiDung = noiDungGoc;
+    const tienTo = PHAN_LOAI[loaiLuu].tienTo;
+    const noiDungLuu = noiDung.startsWith(tienTo) ? noiDung : `${tienTo} ${noiDung}`;
+    // Chậm duyệt / từ chối thanh toán luôn là khiếu nại sau khi đơn đã hủy (G11.K1); 'khac' theo trạng thái đơn.
+    const giaiDoanLuu = (laKhac && don.trangThai !== 'cancelled') ? 'after_payment' : 'after_cancel';
     const gioPhanHoi = await layCauHinhSo(ketNoi, 'complaint_owner_reply_hours', GIO_PHAN_HOI_MAC_DINH);
     const [ketQua] = await ketNoi.query(
-      `INSERT INTO KhieuNai (MaDatSan, MaKhachHang, MaChuSan, MaCoSo, Loai, GiaiDoan, NoiDung, HanPhanHoi)
-       VALUES (?,?,?,?,'service',?,?, NOW() + INTERVAL ? HOUR)`,
-      [maDatSan, maKhachHang, don.maChuSan, don.maCoSo, giaiDoanLuu, noiDungLuu, gioPhanHoi]);
+      `INSERT INTO KhieuNai (MaDatSan, MaKhachHang, MaChuSan, MaCoSo, Loai, PhanLoai, GiaiDoan, NoiDung, HanPhanHoi)
+       VALUES (?,?,?,?,'service',?,?,?, NOW() + INTERVAL ? HOUR)`,
+      [maDatSan, maKhachHang, don.maChuSan, don.maCoSo, loaiLuu, giaiDoanLuu, noiDungLuu, gioPhanHoi]);
     const maKhieuNai = ketQua.insertId;
+    const soTien = dinhDangTien(thanhToan?.soTien ?? 0);
+    const chiTietDon = `Cơ sở: ${don.tenCoSo}. Đơn ${don.maDon} (${don.tenSan}, ${don.ngayChoi} ${don.gioBatDau}-${don.gioKetThuc}). `
+      + `Lý do: ${rutGonVanBan(noiDung, 170)}`;
 
     await guiThongBao(ketNoi, {
       maNguoiDung: maKhachHang,
@@ -115,35 +186,41 @@ async function guiKhieuNai(maKhachHang, maDatSan, { noiDung, giaiDoan }) {
     await guiThongBao(ketNoi, {
       maNguoiDung: don.maChuSan,
       loai: 'complaint_received',
-      tieuDe: chamDuyet ? 'Khiếu nại: bạn chưa duyệt đơn quá hạn' : 'Bạn nhận được một khiếu nại',
-      noiDung: `${don.tenKhach} khiếu nại${chamDuyet ? ' (chậm duyệt)' : ''} lúc ${don.luc}. `
-        + `Cơ sở: ${don.tenCoSo}. Đơn ${don.maDon} (${don.tenSan}, ${don.ngayChoi} ${don.gioBatDau}-${don.gioKetThuc}). `
-        + `Lý do: ${rutGonVanBan(noiDung, 170)}`,
+      tieuDe: laTuChoi ? 'Khách khiếu nại việc bạn từ chối thanh toán'
+        : (laKhac ? 'Khách gửi khiếu nại về đơn đặt sân' : 'Khiếu nại: bạn không duyệt đơn kịp hạn'),
+      noiDung: laTuChoi
+        ? `${don.tenKhach} khiếu nại bạn từ chối thanh toán đơn ${don.maDon} lúc ${don.luc}. `
+          + `Nếu Admin xác nhận bạn sẽ bị 1 gậy và phải hoàn 100% = ${soTien}. ${chiTietDon}`
+        : (laKhac
+          ? `${don.tenKhach} gửi khiếu nại (lý do khác) lúc ${don.luc}. ${chiTietDon}`
+          : `${don.tenKhach} khiếu nại (chậm duyệt) lúc ${don.luc}. ${chiTietDon}`),
       loaiThamChieu: 'complaint',
       maThamChieu: maKhieuNai,
       khoa: `complaint_owner:${maKhieuNai}`,
     });
     await guiChoQuanTri(ketNoi, {
       loai: 'complaint_received',
-      tieuDe: chamDuyet ? 'Khiếu nại mới (chậm duyệt) cần xử lý' : 'Khiếu nại mới cần xử lý',
-      noiDung: `${don.tenKhach} khiếu nại${chamDuyet ? ' (chậm duyệt)' : ''} chủ sân lúc ${don.luc}. `
-        + `Cơ sở: ${don.tenCoSo}. Đơn ${don.maDon} (${don.tenSan}, ${don.ngayChoi} ${don.gioBatDau}-${don.gioKetThuc}). `
-        + `Lý do: ${rutGonVanBan(noiDung, 170)}`,
+      tieuDe: laTuChoi ? 'Khiếu nại mới (bị từ chối thanh toán) cần xử lý'
+        : (laKhac ? 'Khiếu nại mới (khác) cần xử lý' : 'Khiếu nại mới (chậm duyệt) cần xử lý'),
+      noiDung: `${don.tenKhach} khiếu nại chủ sân lúc ${don.luc}. ${chiTietDon}`
+        + (laTuChoi ? ` Số tiền khách đã chuyển: ${soTien}. Lý do chủ sân từ chối: ${rutGonVanBan(thanhToan.lyDoLoi || '(không ghi)', 150)}` : ''),
       loaiThamChieu: 'complaint',
       maThamChieu: maKhieuNai,
       khoa: `complaint_admin:${maKhieuNai}`,
     });
-    return { maKhieuNai, trangThai: 'pending', maDatSan: Number(maDatSan) };
+    return { maKhieuNai, maKhieuNaiHienThi: maKhieuNaiHienThi(maKhieuNai), phanLoai: loaiLuu, trangThai: 'pending', maDatSan: Number(maDatSan) };
   });
 }
 
-async function guiKhieuNaiHoanTien(maKhachHang, maHoanTien, { lyDo }) {
+async function guiKhieuNaiHoanTien(maKhachHang, maHoanTien, { lyDo, phanLoai }) {
   return thucHienGiaoDich(async (ketNoi) => {
     const [[ht]] = await ketNoi.query(
       `SELECT h.MaHoanTien AS maHoanTien, h.MaDatSan AS maDatSan, h.TrangThai AS trangThai, h.SoTien AS soTien,
+         -- G17: HanHoan là hạn thực tế của từng khoản (khách tự hủy 48 giờ, hệ thống tự hủy 24 giờ, chủ sân hủy 30 phút, hạn đặt lại sau khiếu nại refund_grace_hours); không suy từ loại.
          (h.HanHoan IS NOT NULL AND h.HanHoan < NOW()) AS daDuCho,
          DATE_FORMAT(h.HanHoan, '%H:%i %d/%m/%Y') AS moKhiNao,
-         d.MaDon AS maDon, d.TenKhach AS tenKhach, d.MaKhachHang AS maKhach,
+         d.MaDon AS maDon, d.TenKhach AS tenKhach, d.MaKhachHang AS maKhach, d.NguoiHuy AS nguoiHuy, d.LyDoHuy AS lyDoHuy,
+         h.LyDoTuChoi AS lyDoTuChoi,
          s.TenSan AS tenSan, cs.MaCoSo AS maCoSo, cs.TenCoSo AS tenCoSo, cs.MaChuSan AS maChuSan,
          DATE_FORMAT(NOW(), '%H:%i %d/%m/%Y') AS luc
        FROM HoanTien h JOIN DatSan d ON d.MaDatSan=h.MaDatSan
@@ -151,28 +228,52 @@ async function guiKhieuNaiHoanTien(maKhachHang, maHoanTien, { lyDo }) {
        WHERE h.MaHoanTien=? FOR UPDATE`,
       [maHoanTien]);
     if (!ht || Number(ht.maKhach) !== Number(maKhachHang)) throw AppError.khongTimThay('Không tìm thấy yêu cầu hoàn tiền');
-    if (!['processing', 'not_received', 'escalated'].includes(ht.trangThai)) {
+    // G11.J13: chủ sân TỪ CHỐI hoàn cho đơn tự hủy quá hạn duyệt → khách khiếu nại NGAY (không chờ HanHoan).
+    const chuSanTuChoiHoan = ht.trangThai === 'declined' && ht.nguoiHuy === 'system' && ht.lyDoHuy === LY_DO_HUY_QUA_HAN_DUYET;
+    // G17.E: chủ sân đã báo ĐÃ HOÀN (refunded, có ảnh chứng từ) mà khách chưa nhận → khiếu nại NGAY (không chờ HanHoan), chỉ lý do da_hoan_chua_nhan.
+    // `received` (khách đã xác nhận ở bản cũ) coi như đã đóng, không mở lại.
+    const daBaoDaHoan = ht.trangThai === 'refunded';
+    // G14: lý do khách chọn phải khớp tình trạng khoản hoàn.
+    if (phanLoai === 'da_hoan_chua_nhan' && !daBaoDaHoan) {
+      throw AppError.duLieuKhongHopLe('Chủ sân chưa báo đã hoàn tiền của đơn này. Bạn hãy chọn lý do \"Chủ sân chậm hoàn tiền\", hoặc \"Lý do khác\".');
+    }
+    if (daBaoDaHoan && phanLoai && phanLoai !== 'da_hoan_chua_nhan') {
+      throw AppError.duLieuKhongHopLe('Chủ sân đã báo chuyển hoàn tiền của đơn này. Nếu chưa nhận được tiền, hãy chọn lý do \"Chưa nhận được tiền hoàn\".');
+    }
+    if (phanLoai === 'tu_choi_hoan_tien' && !chuSanTuChoiHoan) {
+      throw AppError.duLieuKhongHopLe('Chủ sân chưa từ chối hoàn tiền của đơn này. Bạn hãy chọn đúng lý do, hoặc chọn \"Lý do khác\".');
+    }
+    if (phanLoai === 'chua_hoan_tien' && chuSanTuChoiHoan) {
+      throw AppError.duLieuKhongHopLe('Chủ sân đã từ chối hoàn tiền của đơn này. Bạn hãy chọn lý do \"Chủ sân từ chối hoàn tiền\".');
+    }
+    if (ht.trangThai === 'declined' && !chuSanTuChoiHoan) {
+      throw AppError.biTrung('Khoản hoàn này đã được chốt không hoàn, không khiếu nại được.', 'REFUND_NOT_OVERDUE');
+    }
+    if (!chuSanTuChoiHoan && !daBaoDaHoan && !['processing', 'not_received', 'escalated'].includes(ht.trangThai)) {
       throw AppError.biTrung(
         ht.trangThai === 'waiting_info'
           ? 'Khoản hoàn này đang do quản trị viên xử lý, bạn chưa cần khiếu nại.'
           : 'Khoản hoàn này đã được chuyển hoặc đã đóng, không cần khiếu nại.', 'REFUND_NOT_OVERDUE');
     }
-    if (!Number(ht.daDuCho)) {
+    if (!chuSanTuChoiHoan && !daBaoDaHoan && !Number(ht.daDuCho)) {
       throw AppError.duLieuKhongHopLe(
         ht.moKhiNao
-          ? `Chủ sân còn trong thời gian hoàn tiền. Sau ${ht.moKhiNao} nếu vẫn chưa nhận được tiền, bạn có thể báo chưa nhận được tiền hoàn.`
-          : 'Khoản hoàn này chưa có hạn chuyển hoàn (quản trị viên đang xử lý), bạn chưa cần báo chưa nhận được tiền.');
+          ? `Chủ sân còn trong thời gian hoàn tiền. Sau ${ht.moKhiNao} nếu vẫn chưa nhận được tiền, bạn có thể khiếu nại \"Chủ sân chậm hoàn tiền\".`
+          : 'Khoản hoàn này chưa có hạn chuyển hoàn (quản trị viên đang xử lý), bạn chưa cần khiếu nại.');
     }
+    // Phân loại cuối cùng (app cũ không gửi lý do → suy từ tình trạng khoản hoàn).
+    const loaiLuu = phanLoai || (daBaoDaHoan ? 'da_hoan_chua_nhan' : (chuSanTuChoiHoan ? 'tu_choi_hoan_tien' : 'chua_hoan_tien'));
     const [[daCo]] = await ketNoi.query(
       "SELECT MaKhieuNai AS maKhieuNai FROM KhieuNai WHERE MaDatSan=? AND Loai='refund'", [ht.maDatSan]);
-    if (daCo) throw AppError.biTrung('Bạn đã báo chưa nhận được tiền hoàn của đơn này rồi.');
+    if (daCo) throw AppError.biTrung('Bạn đã khiếu nại việc hoàn tiền của đơn này rồi.');
 
     const noiDungLuu = lyDo.startsWith('[Hoàn tiền]') ? lyDo : `[Hoàn tiền] ${lyDo}`;
     const gioPhanHoi = await layCauHinhSo(ketNoi, 'complaint_owner_reply_hours', GIO_PHAN_HOI_MAC_DINH);
     const [ketQua] = await ketNoi.query(
-      `INSERT INTO KhieuNai (MaDatSan, MaKhachHang, MaChuSan, MaCoSo, Loai, MaHoanTien, GiaiDoan, NoiDung, HanPhanHoi)
-       VALUES (?,?,?,?,'refund',?,'after_cancel',?, NOW() + INTERVAL ? HOUR)`,
-      [ht.maDatSan, maKhachHang, ht.maChuSan, ht.maCoSo, ht.maHoanTien, noiDungLuu, gioPhanHoi]);
+      `INSERT INTO KhieuNai (MaDatSan, MaKhachHang, MaChuSan, MaCoSo, Loai, PhanLoai, MaHoanTien, GiaiDoan, NoiDung, HanPhanHoi)
+       VALUES (?,?,?,?,'refund',?,?,'after_cancel',?, NOW() + INTERVAL ? HOUR)`,
+      [ht.maDatSan, maKhachHang, ht.maChuSan, ht.maCoSo, loaiLuu,
+        ht.maHoanTien, noiDungLuu, gioPhanHoi]);
     const maKhieuNai = ketQua.insertId;
     const maHienThi = maKhieuNaiHienThi(maKhieuNai);
     const tienHoan = dinhDangTien(ht.soTien);
@@ -183,27 +284,32 @@ async function guiKhieuNaiHoanTien(maKhachHang, maHoanTien, { lyDo }) {
     const thamChieu = { loaiThamChieu: 'complaint', maThamChieu: maKhieuNai };
 
     await guiThongBao(ketNoi, {
-      maNguoiDung: maKhachHang, loai: 'complaint_received', tieuDe: 'Đã gửi báo chưa nhận được tiền hoàn',
+      maNguoiDung: maKhachHang, loai: 'complaint_received', tieuDe: 'Đã gửi khiếu nại về hoàn tiền',
       noiDung: `Khiếu nại ${maHienThi} về đơn ${ht.maDon} đã được gửi tới chủ sân và quản trị viên. `
         + 'Bạn sẽ nhận thông báo khi có kết quả.',
       ...thamChieu, khoa: `complaint_sent:${maKhieuNai}`,
     });
     await guiThongBao(ketNoi, {
       maNguoiDung: ht.maChuSan, loai: 'complaint_received',
-      tieuDe: `Khách chưa nhận được tiền hoàn - ${maHienThi}`,
-      noiDung: `${chiTiet} Vui lòng chuyển khoản hoàn và tải ảnh chứng từ ngay. `
+      tieuDe: daBaoDaHoan ? `Khách báo chưa nhận được tiền bạn đã hoàn - ${maHienThi}` : `Khách khiếu nại về hoàn tiền - ${maHienThi}`,
+      noiDung: `${chiTiet} ${chuSanTuChoiHoan ? 'Bạn đã từ chối hoàn khoản này; quản trị viên sẽ xem xét. '
+        : (daBaoDaHoan ? 'Bạn đã báo hoàn kèm ảnh chứng từ; quản trị viên sẽ đối chiếu chứng từ. Nếu chuyển sai tài khoản/số tiền, hãy chuyển lại ngay. ' : 'Vui lòng chuyển khoản hoàn và tải ảnh chứng từ ngay. ')}`
         + 'Nếu quản trị viên xác nhận khiếu nại đúng, bạn sẽ bị tính 1 lần vi phạm (cảnh cáo; đủ 3 lần sẽ bị khoá tài khoản).',
       ...thamChieu, khoa: `complaint_owner:${maKhieuNai}`,
     });
     await guiChoQuanTri(ketNoi, {
-      loai: 'complaint_received', tieuDe: `Khiếu nại chưa nhận được tiền hoàn - ${maHienThi}`,
-      noiDung: chiTiet, ...thamChieu, khoa: `complaint_admin:${maKhieuNai}`,
+      loai: 'complaint_received', tieuDe: `Khiếu nại hoàn tiền (${PHAN_LOAI[loaiLuu].nhan}) - ${maHienThi}`,
+      noiDung: chuSanTuChoiHoan ? `${chiTiet} Chủ sân đã TỪ CHỐI hoàn, lý do: ${rutGonVanBan(ht.lyDoTuChoi || '(không ghi)', 150)}` : chiTiet,
+      ...thamChieu, khoa: `complaint_admin:${maKhieuNai}`,
     });
     await nhatKy.ghiNhatKy(ketNoi, {
       maNguoiThucHien: maKhachHang, hanhDong: 'khieu_nai_hoan_tien', doiTuong: 'KhieuNai', maDoiTuong: maKhieuNai,
       chiTiet: `${maHienThi} - đơn ${ht.maDon} - ${tienHoan}`,
     });
-    return { maKhieuNai, maKhieuNaiHienThi: maHienThi, trangThai: 'pending', maDatSan: Number(ht.maDatSan) };
+    return {
+      maKhieuNai, maKhieuNaiHienThi: maHienThi, trangThai: 'pending', maDatSan: Number(ht.maDatSan),
+      phanLoai: loaiLuu,
+    };
   });
 }
 
@@ -211,7 +317,10 @@ async function lietKeKhieuNaiCuaKhach(maKhachHang) {
   const [cacKhieuNai] = await pool.query(
     `SELECT k.MaKhieuNai AS maKhieuNai, k.Loai AS loai, k.MaDatSan AS maDatSan, d.MaDon AS maDon,
        cs.TenCoSo AS tenCoSo, k.NoiDung AS noiDung, k.TrangThai AS trangThai,
-       k.GhiChuQuanTri AS ghiChuQuanTri, k.NgayTao AS ngayTao, k.NgayXuLy AS ngayXuLy
+       k.GhiChuQuanTri AS ghiChuQuanTri, k.NgayTao AS ngayTao, k.NgayXuLy AS ngayXuLy,
+       k.MaHoanTien AS maHoanTien,
+       -- G11.K6: loại vụ việc (hoan_tien | tu_choi_thanh_toan | cham_duyet) để app hiện đúng nhãn
+       ${SQL_LOAI_VU_VIEC} AS loaiVuViec, ${SQL_PHAN_LOAI} AS phanLoai
      FROM KhieuNai k JOIN DatSan d ON d.MaDatSan=k.MaDatSan JOIN CoSo cs ON cs.MaCoSo=k.MaCoSo
      WHERE k.MaKhachHang=? AND k.DaXoa=0 ORDER BY k.NgayTao DESC`, [maKhachHang]);
   return cacKhieuNai.map((k) => ({ ...k, maKhieuNaiHienThi: maKhieuNaiHienThi(k.maKhieuNai) }));
@@ -226,6 +335,7 @@ async function lietKeKhieuNaiCuaChuSan(maChuSan, { trangThai = 'all', gioiHan = 
     `SELECT k.MaKhieuNai AS maKhieuNai, k.Loai AS loai, k.NoiDung AS noiDung, k.TrangThai AS trangThai,
        k.MucXuLy AS mucXuLy, k.GhiChuQuanTri AS ghiChuQuanTri, k.NgayTao AS ngayTao, k.NgayXuLy AS ngayXuLy,
        k.PhanHoiChuSan AS phanHoiChuSan, k.NgayPhanHoi AS ngayPhanHoi,
+       ${SQL_LOAI_VU_VIEC} AS loaiVuViec, ${SQL_PHAN_LOAI} AS phanLoai, -- G11.K6
        (k.NgayTao + INTERVAL ? HOUR) AS hanPhanHoi,
        (k.TrangThai='pending' AND k.PhanHoiChuSan IS NULL AND k.NgayTao + INTERVAL ? HOUR < NOW()) AS quaHanPhanHoi,
        kh.HoTen AS tenKhach, kh.SoDienThoai AS soDienThoaiKhach,
@@ -249,7 +359,7 @@ async function lietKeKhieuNaiCuaChuSan(maChuSan, { trangThai = 'all', gioiHan = 
        LEFT JOIN HoanTien h ON h.MaHoanTien=k.MaHoanTien
      WHERE k.MaChuSan=? AND k.DaXoa=0 AND (? = 'all' OR k.TrangThai = ?)
      ORDER BY (k.TrangThai='pending') DESC, k.NgayTao DESC LIMIT ?`,
-    [gio, gioKhangNghi, gioKhangNghi, gio, gio, maChuSan, trangThai, trangThai, Number(gioiHan)]);
+    [gio, gio, gioKhangNghi, gioKhangNghi, maChuSan, trangThai, trangThai, Number(gioiHan)]);
   return cacKhieuNai.map(({ bangChungQuanTri, ...k }) => ({
     ...k,
     bangChung: docBangChung(bangChungQuanTri),
@@ -310,10 +420,22 @@ async function lietKeKhieuNai({ trangThai = 'pending', gioiHan = 50 } = {}) {
        d.MaDatSan AS maDatSan, d.MaDon AS maDon, d.NgayChoi AS ngay, d.GioBatDau AS gioBatDau,
        d.GioKetThuc AS gioKetThuc, d.TongTien AS tongTien, d.TrangThai AS trangThaiDon,
        t.TrangThaiHoanTien AS trangThaiHoanTien, t.SoTienHoan AS soTienHoan,
+       -- G11.K6: bằng chứng cho khiếu nại "bị từ chối thanh toán": ảnh chuyển khoản đã bị từ chối (KHÔNG xóa), lý do, số tiền, giờ từ chối
+       ${SQL_LOAI_VU_VIEC} AS loaiVuViec, ${SQL_PHAN_LOAI} AS phanLoai, d.NguoiHuy AS nguoiHuyDon, t.SoTien AS soTienDonHang,
+       t.LyDoLoi AS lyDoTuChoiThanhToan, t.MaThanhToan AS maThanhToan,
+       (SELECT c.Anh FROM ChungTuThanhToan c WHERE c.MaThanhToan=t.MaThanhToan AND c.KetQua='rejected'
+          ORDER BY c.MaChungTu DESC LIMIT 1) AS anhChungTuUrl,
+       (SELECT c.NgayDuyet FROM ChungTuThanhToan c WHERE c.MaThanhToan=t.MaThanhToan AND c.KetQua='rejected'
+          ORDER BY c.MaChungTu DESC LIMIT 1) AS thoiDiemTuChoi,
        k.PhanHoiChuSan AS phanHoiChuSan, k.NgayPhanHoi AS ngayPhanHoi,
        (k.NgayTao + INTERVAL ? HOUR) AS hanPhanHoi,
        (k.TrangThai='pending' AND k.PhanHoiChuSan IS NULL AND k.NgayTao + INTERVAL ? HOUR < NOW()) AS quaHanPhanHoi,
-       ht.TrangThai AS trangThaiKhoanHoan, ht.AnhChungTu AS anhChungTuHoan, ht.HanHoan AS hanHoan
+       ht.TrangThai AS trangThaiKhoanHoan, ht.AnhChungTu AS anhChungTuHoan, ht.HanHoan AS hanHoan,
+       -- Chi tiết khoản hoàn để Admin đối chiếu ảnh chứng từ hoàn (ai hoàn, lúc nào, bao nhiêu, vào tài khoản nào, vì sao từ chối)
+       ht.SoTien AS soTienKhoanHoan, ht.VaiTroHoan AS vaiTroHoan, ht.NgayHoan AS ngayHoan,
+       ht.NgayKhachXacNhan AS ngayKhachXacNhan, ht.SoLanChuaNhan AS soLanChuaNhan, ht.GhiChuKhach AS ghiChuKhachHoan,
+       ht.LyDoTuChoi AS lyDoTuChoiHoan, ht.NgayTuChoi AS ngayTuChoiHoan,
+       ht.TenNganHang AS tenNganHangHoan, ht.SoTaiKhoan AS soTaiKhoanHoan, ht.ChuTaiKhoan AS chuTaiKhoanHoan
      FROM KhieuNai k
        JOIN DatSan d ON d.MaDatSan=k.MaDatSan
        JOIN NguoiDung kh ON kh.MaNguoiDung=k.MaKhachHang
@@ -329,14 +451,36 @@ async function lietKeKhieuNai({ trangThai = 'pending', gioiHan = 50 } = {}) {
      WHERE k.DaXoa=0 AND (? = 'all' OR k.TrangThai = ?)
      ORDER BY k.NgayTao ASC LIMIT ?`,
     [gioPhanHoi, gioPhanHoi, trangThai, trangThai, Number(gioiHan)]);
-  return cacKhieuNai.map(({ bangChungQuanTri, ...muc }) => ({
+  // Ảnh chứng từ chuyển khoản: mọi lần khách gửi của thanh toán (kể cả ảnh đã bị từ chối), mới nhất trước.
+  // Nhiều khiếu nại có thể chung 1 thanh toán (đơn nhiều sân) nên mỗi thanh toán chỉ đọc 1 lần.
+  const choChungTu = new Map();
+  for (const muc of cacKhieuNai) {
+    if (muc.maThanhToan && !choChungTu.has(muc.maThanhToan)) {
+      choChungTu.set(muc.maThanhToan, chungTuService.layChungTu(pool, muc.maThanhToan, { goc: 'admin' }));
+    }
+  }
+  await Promise.all(choChungTu.values());
+  return Promise.all(cacKhieuNai.map(async ({
+    bangChungQuanTri, soTienKhoanHoan, vaiTroHoan, ngayHoan, ngayKhachXacNhan, soLanChuaNhan, ghiChuKhachHoan,
+    lyDoTuChoiHoan, ngayTuChoiHoan, tenNganHangHoan, soTaiKhoanHoan, chuTaiKhoanHoan, ...muc
+  }) => ({
     ...muc,
     bangChung: docBangChung(bangChungQuanTri),
     maKhieuNaiHienThi: maKhieuNaiHienThi(muc.maKhieuNai),
     quaHanPhanHoi: !!Number(muc.quaHanPhanHoi),
     soLanViPham: Number(muc.soLanViPham || 0),
     soLanConLaiTruocKhiKhoa: Math.max(SO_LAN_KHOA - Number(muc.soLanViPham || 0), 0),
-  }));
+    chungTu: muc.maThanhToan ? await choChungTu.get(muc.maThanhToan) : [],
+    // null khi khiếu nại không gắn khoản hoàn nào
+    khoanHoan: muc.maHoanTien ? {
+      maHoanTien: muc.maHoanTien, trangThai: muc.trangThaiKhoanHoan, soTien: soTienKhoanHoan,
+      anhChungTuUrl: muc.anhChungTuHoan || null, vaiTroHoan: vaiTroHoan || null, ngayHoan: ngayHoan || null,
+      hanHoan: muc.hanHoan || null, ngayKhachXacNhan: ngayKhachXacNhan || null,
+      soLanChuaNhan: Number(soLanChuaNhan || 0), ghiChuKhach: ghiChuKhachHoan || null,
+      lyDoTuChoi: lyDoTuChoiHoan || null, ngayTuChoi: ngayTuChoiHoan || null,
+      tenNganHang: tenNganHangHoan || null, soTaiKhoan: soTaiKhoanHoan || null, chuTaiKhoan: chuTaiKhoanHoan || null,
+    } : null,
+  })));
 }
 
 async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnhBangChung = []) {
@@ -344,21 +488,48 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
   return thucHienGiaoDich(async (ketNoi) => {
     const [[khieuNai]] = await ketNoi.query(
       `SELECT k.MaKhieuNai AS maKhieuNai, k.TrangThai AS trangThai, k.MaKhachHang AS maKhachHang,
-         k.MaChuSan AS maChuSan, k.MaDatSan AS maDatSan, k.Loai AS loai, k.MaHoanTien AS maHoanTien,
-         d.MaDon AS maDon, cs.TenCoSo AS tenCoSo
+         k.MaChuSan AS maChuSan, k.MaDatSan AS maDatSan, k.Loai AS loai, k.PhanLoai AS phanLoai, k.MaHoanTien AS maHoanTien,
+         d.MaDon AS maDon, d.TrangThai AS trangThaiDon, d.NguoiHuy AS nguoiHuy, cs.TenCoSo AS tenCoSo
        FROM KhieuNai k JOIN DatSan d ON d.MaDatSan=k.MaDatSan JOIN CoSo cs ON cs.MaCoSo=k.MaCoSo
        WHERE k.MaKhieuNai=? AND k.DaXoa=0 FOR UPDATE`, [maKhieuNai]);
     if (!khieuNai) throw AppError.khongTimThay('Không tìm thấy khiếu nại');
     if (khieuNai.trangThai !== 'pending') throw AppError.biTrung('Khiếu nại này đã được xử lý');
 
-    // Khiếu nại hoàn tiền mà khách ĐÃ xác nhận nhận được tiền thì không còn vi phạm để chấp nhận.
-    if (quyetDinh === 'upheld' && khieuNai.loai === 'refund' && khieuNai.maHoanTien) {
-      const [[ht]] = await ketNoi.query('SELECT TrangThai AS trangThai FROM HoanTien WHERE MaHoanTien=?', [khieuNai.maHoanTien]);
-      if (ht?.trangThai === 'received') {
-        throw AppError.biTrung(
-          'Khách đã xác nhận nhận được tiền hoàn nên không thể chấp nhận khiếu nại này. Hãy bác bỏ để đóng.', 'REFUND_ALREADY_RECEIVED');
+    // G11.K3: khiếu nại `service` của đơn bị CHỦ SÂN từ chối thanh toán → chấp nhận = gậy + buộc hoàn 100%.
+    // Nhận biết bằng trạng thái đơn/thanh toán (không dựa tiền tố nội dung). Khóa ThanhToan TRƯỚC khi đụng hồ sơ chủ sân/gậy.
+    let khoanHoanMoi = null;
+    // G14: khiếu nại 'khac' (Lý do khác) không buộc hoàn 100% dù đơn tình cờ do chủ sân hủy.
+    if (quyetDinh === 'upheld' && khieuNai.loai === 'service' && khieuNai.phanLoai !== 'khac'
+      && khieuNai.trangThaiDon === 'cancelled' && khieuNai.nguoiHuy === 'owner') {
+      const [[tt]] = await ketNoi.query(
+        `SELECT t.MaThanhToan AS maThanhToan, t.MaDatSan AS maDatSanThanhToan, t.SoTien AS soTien, t.TrangThai AS trangThai
+         FROM DatSan d JOIN ThanhToan t ON t.MaDatSan=CASE
+           WHEN d.MaLichCoDinh IS NULL THEN COALESCE(d.MaNhomDat, d.MaDatSan)
+           ELSE (SELECT MIN(d2.MaDatSan) FROM DatSan d2 WHERE d2.MaLichCoDinh=d.MaLichCoDinh)
+         END
+         WHERE d.MaDatSan=? FOR UPDATE`, [khieuNai.maDatSan]);
+      if (tt && tt.trangThai === 'failed') {
+        const [[daCoHoan]] = await ketNoi.query('SELECT MaHoanTien AS ma FROM HoanTien WHERE MaThanhToan=? LIMIT 1', [tt.maThanhToan]);
+        if (daCoHoan) {
+          throw AppError.biTrung('Đơn này đã có khoản hoàn tiền, không tạo thêm khoản hoàn thứ hai.', 'REFUND_EXISTS');
+        }
+        const hoanTien = await hoanTienService.taoYeuCauHoan(ketNoi, {
+          maThanhToan: tt.maThanhToan, maDatSan: tt.maDatSanThanhToan, loai: 'owner_cancel', soTien: tt.soTien, tyLe: 100,
+          lyDo: 'Admin chấp nhận khiếu nại: chủ sân từ chối thanh toán',
+        });
+        if (hoanTien) {
+          // Q24: hạn hoàn = refund_grace_hours (mặc định 24 giờ) kể từ lúc Admin chấp nhận, như nhánh khiếu nại hoàn tiền.
+          const phutHan = (await layCauHinhSo(ketNoi, 'refund_grace_hours', GIO_HAN_HOAN_LAI_MAC_DINH)) * 60;
+          await ketNoi.query('UPDATE HoanTien SET HanHoan=NOW() + INTERVAL ? MINUTE WHERE MaHoanTien=?', [phutHan, hoanTien.maHoanTien]);
+          await ketNoi.query('UPDATE KhieuNai SET MaHoanTien=? WHERE MaKhieuNai=?', [hoanTien.maHoanTien, maKhieuNai]);
+          const [[h]] = await ketNoi.query(
+            "SELECT DATE_FORMAT(HanHoan, '%H:%i %d/%m/%Y') AS han FROM HoanTien WHERE MaHoanTien=?", [hoanTien.maHoanTien]);
+          khoanHoanMoi = { maHoanTien: Number(hoanTien.maHoanTien), soTienPhaiHoan: Number(hoanTien.soTien), hanHoan: h.han };
+        }
       }
     }
+
+    // G17.E: bỏ chặn REFUND_ALREADY_RECEIVED (khách không còn nút "Đã nhận lại"). Admin tự đối chiếu ảnh chứng từ hoàn trước khi chấp nhận.
 
     let mucXuLy = 'none';
     let soLanViPham = null;
@@ -383,7 +554,7 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
       maNguoiThucHien: maQuanTri, hanhDong: quyetDinh === 'upheld' ? 'chap_nhan_khieu_nai' : 'bac_bo_khieu_nai',
       doiTuong: 'KhieuNai', maDoiTuong: maKhieuNai, chiTiet: ghiChu,
       truoc: { trangThai: 'pending' },
-      sau: { trangThai: quyetDinh, mucXuLy, maGay, soLanViPham, bangChung },
+      sau: { trangThai: quyetDinh, mucXuLy, maGay, soLanViPham, bangChung, maHoanTien: khoanHoanMoi?.maHoanTien ?? null },
     });
 
     if (mucXuLy === 'banned') {
@@ -393,10 +564,6 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
       // Đang trong giao dịch → ngắt trễ để lệnh khóa kịp commit (G8.0).
       ngatKetNoiNguoiDung(khieuNai.maChuSan, { troMs: 1000 });
       await ketNoi.query("UPDATE CoSo SET TrangThai='hidden' WHERE MaChuSan=? AND TrangThai='active'", [khieuNai.maChuSan]);
-      await suKienAdmin.huySuKienSapToi(ketNoi, {
-        maQuanTri, maChuSan: khieuNai.maChuSan,
-        lyDo: `Tài khoản chủ sân bị khóa tự động do đủ ${SO_LAN_KHOA} khiếu nại được xác nhận.`,
-      });
       await nhatKy.ghiNhatKy(ketNoi, {
         maNguoiThucHien: maQuanTri, hanhDong: 'khoa_tai_khoan', doiTuong: 'NguoiDung', maDoiTuong: khieuNai.maChuSan,
         chiTiet: `Đủ ${SO_LAN_KHOA} khiếu nại hợp lệ`,
@@ -408,11 +575,17 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
     if (quyetDinh === 'upheld' && khieuNai.loai === 'refund' && khieuNai.maHoanTien) {
       // G9.C2: tính bằng phút (refund_grace_hours × 60) để cùng đơn vị với HanHoan ở hoanTienService.
       const phut = (await layCauHinhSo(ketNoi, 'refund_grace_hours', GIO_HAN_HOAN_LAI_MAC_DINH)) * 60;
+      // G17.E: khiếu nại da_hoan_chua_nhan được chấp nhận → khoản `refunded` quay lại `processing` (chủ sân phải chuyển lại + ảnh chứng từ mới):
+      // NgayHoan=NULL, SoLanChuaNhan+1 (khoá thông báo hoàn lần sau). Ảnh chứng từ cũ giữ để Admin đối chiếu; chủ sân tải ảnh mới sẽ ghi đè.
+      // Thứ tự SET quan trọng: MySQL gán từ trái sang phải nên TrangThai phải đứng CUỐI (các biểu thức trước còn đọc được 'refunded').
       const [capNhat] = await ketNoi.query(
-        `UPDATE HoanTien SET HanHoan=NOW() + INTERVAL ? MINUTE, NgayNhacHan=NULL,
-           TrangThai=IF(TrangThai='escalated','processing',TrangThai)
-         WHERE MaHoanTien=? AND TrangThai IN ('processing','not_received','escalated')`, [phut, khieuNai.maHoanTien]);
+        `UPDATE HoanTien SET SoLanChuaNhan=SoLanChuaNhan + IF(TrangThai='refunded',1,0), NgayHoan=IF(TrangThai='refunded',NULL,NgayHoan),
+           HanHoan=NOW() + INTERVAL ? MINUTE, NgayNhacHan=NULL,
+           TrangThai=IF(TrangThai IN ('escalated','declined','refunded'),'processing',TrangThai)
+         WHERE MaHoanTien=? AND TrangThai IN ('processing','not_received','escalated','declined','refunded')`, [phut, khieuNai.maHoanTien]);
       if (capNhat.affectedRows) {
+        const moiHoan = await hoanTienService.layTheoMa(ketNoi, khieuNai.maHoanTien);
+        if (moiHoan) await hoanTienService.dongBoThanhToan(ketNoi, moiHoan); // cột cũ ThanhToan: refunded → processing, NgayHoan NULL
         // Hạn mới → nhắc mốc và báo quá hạn (escalated) được phép chạy lại từ đầu (G9.C5).
         const maHT = khieuNai.maHoanTien;
         await giaiPhongKhoaNhac(ketNoi, `refund_expiring:${maHT}:`);
@@ -431,7 +604,10 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
       loai: 'complaint_resolved',
       tieuDe: quyetDinh === 'upheld' ? 'Khiếu nại được chấp nhận' : 'Khiếu nại đã được xem xét',
       noiDung: quyetDinh === 'upheld'
-        ? `Quản trị viên xác nhận khiếu nại của bạn về đơn ${khieuNai.maDon} là đúng và đã xử lý chủ sân.`
+        ? (khoanHoanMoi
+          ? `Quản trị viên xác nhận khiếu nại của bạn về đơn ${khieuNai.maDon} là đúng. Chủ sân phải hoàn 100% = ${dinhDangTien(khoanHoanMoi.soTienPhaiHoan)} `
+            + `trước ${khoanHoanMoi.hanHoan}. Vui lòng nhập tài khoản nhận hoàn trong chi tiết đơn.`
+          : `Quản trị viên xác nhận khiếu nại của bạn về đơn ${khieuNai.maDon} là đúng và đã xử lý chủ sân.`)
         : `Quản trị viên đã xem xét khiếu nại về đơn ${khieuNai.maDon} nhưng chưa thấy vi phạm.`
           + ` Lý do: ${ghiChu}`,
       loaiThamChieu: 'complaint',
@@ -442,7 +618,10 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
     const gioKhangNghi = await layCauHinhSo(ketNoi, 'appeal_hours', GIO_KHANG_NGHI_MAC_DINH);
     const noiDungPhu = ` Lý do của quản trị viên: ${ghiChu}`
       + (quyetDinh === 'upheld' ? ` Bạn có thể kháng nghị 1 lần trong ${gioKhangNghi} giờ.` : '')
-      + (hanHoanMoi ? ` Bạn phải chuyển hoàn và tải ảnh chứng từ trước ${hanHoanMoi}.` : '');
+      + (hanHoanMoi ? ` Bạn phải chuyển hoàn và tải ảnh chứng từ trước ${hanHoanMoi}.` : '')
+      + (khoanHoanMoi
+        ? ` Bạn phải hoàn 100% = ${dinhDangTien(khoanHoanMoi.soTienPhaiHoan)} cho khách trước ${khoanHoanMoi.hanHoan} (mục Hoàn tiền, kèm ảnh chứng từ).`
+        : '');
     if (mucXuLy === 'warning') {
       await guiThongBao(ketNoi, {
         maNguoiDung: khieuNai.maChuSan,
@@ -484,6 +663,10 @@ async function xuLyKhieuNai(maQuanTri, maKhieuNai, { quyetDinh, ghiChu }, cacAnh
       maGay,
       bangChung,
       daKhoaChuSan: mucXuLy === 'banned',
+      // G11.K3: khoản hoàn 100% buộc chủ sân hoàn (chỉ khi chấp nhận khiếu nại đơn bị từ chối thanh toán).
+      maHoanTien: khoanHoanMoi?.maHoanTien ?? null,
+      soTienPhaiHoan: khoanHoanMoi?.soTienPhaiHoan ?? null,
+      hanHoan: khoanHoanMoi?.hanHoan ?? null,
     };
   });
 }
@@ -496,16 +679,12 @@ async function dongBoSoLanViPham(ketNoi, maChuSan) {
   return so;
 }
 
-// Số ảnh bằng chứng kháng nghị (G9.C9): bắt buộc ≥1, tối đa 3.
-const TOI_THIEU_ANH_KHANG_NGHI = 1;
-const TOI_DA_ANH_KHANG_NGHI = 3;
+// Số ảnh bằng chứng kháng nghị: KHÔNG bắt buộc (0–5 ảnh).
+const TOI_DA_ANH_KHANG_NGHI = 5;
 
 // Chủ sân kháng nghị MỘT lần quyết định chấp nhận khiếu nại, trong appeal_hours kể từ lúc Admin xử lý.
-// G9.C9: kèm 1–3 ảnh bằng chứng (`KhangNghi.BangChung` = JSON mảng đường dẫn ảnh).
+// Kèm tối đa 5 ảnh bằng chứng, có thể không đính kèm (`KhangNghi.BangChung` = JSON mảng đường dẫn ảnh).
 async function khangNghiKhieuNai(maChuSan, maKhieuNai, { noiDung }, cacAnhBangChung = []) {
-  if (cacAnhBangChung.length < TOI_THIEU_ANH_KHANG_NGHI) {
-    throw AppError.duLieuKhongHopLe('Vui lòng đính kèm ít nhất 1 ảnh bằng chứng cho kháng nghị.');
-  }
   if (cacAnhBangChung.length > TOI_DA_ANH_KHANG_NGHI) {
     throw AppError.duLieuKhongHopLe(`Chỉ đính kèm tối đa ${TOI_DA_ANH_KHANG_NGHI} ảnh bằng chứng.`);
   }
@@ -586,15 +765,12 @@ async function xuLyKhangNghi(maQuanTri, maKhangNghi, { quyetDinh, ghiChu }) {
        WHERE kn.MaKhangNghi=? AND k.DaXoa=0 FOR UPDATE`, [maKhangNghi]);
     if (!kn) throw AppError.khongTimThay('Không tìm thấy kháng nghị');
     if (kn.trangThai !== 'pending') throw AppError.biTrung('Kháng nghị này đã được xử lý');
-    // G9.C9: kháng nghị khiếu nại hoàn tiền chỉ được CHẤP NHẬN khi khách đã bấm "đã nhận tiền" hoặc có ảnh chứng từ hoàn
-    // (điều kiện đã đồng ý). Khiếu nại `service` (chậm duyệt) không có khoản hoàn → không áp điều kiện này.
-    if (quyetDinh === 'accepted' && kn.loaiKhieuNai === 'refund' && kn.maHoanTien) {
-      const khachDaNhan = kn.trangThaiHoanTien === 'received' || kn.ngayKhachXacNhan != null;
-      if (!khachDaNhan && !kn.anhChungTuHoan) {
-        throw AppError.biTrung(
-          'Chưa thể chấp nhận kháng nghị: khách chưa xác nhận đã nhận tiền hoàn và chưa có ảnh chứng từ hoàn tiền.',
-          'APPEAL_REFUND_NOT_CONFIRMED');
-      }
+    // G9.C9 + G17.E: kháng nghị khiếu nại hoàn tiền chỉ được CHẤP NHẬN khi có ảnh chứng từ hoàn của khoản đó
+    // (bỏ nhánh "khách đã bấm Đã nhận" vì app không còn nút này). Khiếu nại `service` không có khoản hoàn → không áp điều kiện này.
+    if (quyetDinh === 'accepted' && kn.loaiKhieuNai === 'refund' && kn.maHoanTien && !kn.anhChungTuHoan) {
+      throw AppError.biTrung(
+        'Chưa thể chấp nhận kháng nghị: chưa có ảnh chứng từ hoàn tiền của khoản này.',
+        'APPEAL_REFUND_NOT_CONFIRMED');
     }
     await ketNoi.query('SELECT MaNguoiDung FROM HoSoChuSan WHERE MaNguoiDung=? FOR UPDATE', [kn.maChuSan]);
     const chapNhan = quyetDinh === 'accepted';
@@ -607,6 +783,12 @@ async function xuLyKhangNghi(maQuanTri, maKhangNghi, { quyetDinh, ghiChu }) {
         [ghiChu, maQuanTri, kn.maGay]);
     } else {
       await ketNoi.query("UPDATE Gay SET TrangThai='active' WHERE MaGay=?", [kn.maGay]);
+    }
+    // G11.K4: gậy thu hồi → khoản hoàn sinh từ khiếu nại `service` (đơn bị từ chối thanh toán) CHƯA chuyển thì chốt `declined`.
+    let daChotKhoanHoan = false;
+    if (chapNhan && kn.loaiKhieuNai === 'service' && kn.maHoanTien) {
+      daChotKhoanHoan = await hoanTienService.chotKhongHoanKhiThuHoiPhat(
+        ketNoi, kn.maHoanTien, `Kháng nghị của chủ sân được chấp nhận: ${ghiChu}`);
     }
     const soLanViPham = await dongBoSoLanViPham(ketNoi, kn.maChuSan);
     const [[tk]] = await ketNoi.query('SELECT TrangThai AS trangThai, LyDoKhoa AS lyDoKhoa FROM NguoiDung WHERE MaNguoiDung=?', [kn.maChuSan]);
@@ -624,7 +806,7 @@ async function xuLyKhangNghi(maQuanTri, maKhangNghi, { quyetDinh, ghiChu }) {
         : `Kháng nghị về khiếu nại đơn ${kn.maDon} bị bác, gậy được giữ nguyên. Lý do: ${ghiChu}`,
       loaiThamChieu: 'complaint', maThamChieu: Number(kn.maKhieuNai), khoa: `appeal_resolved:${maKhangNghi}`,
     });
-    return { maKhangNghi: Number(maKhangNghi), trangThai: quyetDinh, soLanViPham, canMoKhoaTaiKhoan };
+    return { maKhangNghi: Number(maKhangNghi), trangThai: quyetDinh, soLanViPham, canMoKhoaTaiKhoan, daChotKhoanHoan };
   });
 }
 
@@ -633,12 +815,13 @@ async function xuLyKhangNghi(maQuanTri, maKhangNghi, { quyetDinh, ghiChu }) {
 // - Khiếu nại `upheld`: gậy (Gay) → revoked, tính lại SoLanViPham, kháng nghị đang chờ → cancelled.
 // - Chủ sân đang bị khoá CHỈ do đủ gậy (LyDoKhoa đúng chuỗi tự động) mà gậy hiệu lực nay < SO_LAN_KHOA → tự mở khoá,
 //   cơ sở `hidden` do khoá được bật lại qua kichHoatCoSoNeuSanSang. Khoá tay bởi Admin (lý do khác) giữ nguyên.
-// - Báo chủ sân + khách, ghi NhatKyHeThong. Không hoàn tác được các việc phụ của lần khoá cũ (sự kiện đã tự huỷ vẫn huỷ).
+// - Báo chủ sân + khách, ghi NhatKyHeThong. Không hoàn tác được các việc phụ của lần khoá cũ.
 async function thuHoiKhieuNai(maQuanTri, maKhieuNai, { lyDo }) {
   return thucHienGiaoDich(async (ketNoi) => {
     const [[kn]] = await ketNoi.query(
       `SELECT k.MaKhieuNai AS maKhieuNai, k.TrangThai AS trangThai, k.MaKhachHang AS maKhachHang,
-         k.MaChuSan AS maChuSan, k.DaXoa AS daXoa, d.MaDon AS maDon, cs.TenCoSo AS tenCoSo
+         k.MaChuSan AS maChuSan, k.DaXoa AS daXoa, k.Loai AS loai, k.MaHoanTien AS maHoanTien,
+         d.MaDon AS maDon, cs.TenCoSo AS tenCoSo
        FROM KhieuNai k JOIN DatSan d ON d.MaDatSan=k.MaDatSan JOIN CoSo cs ON cs.MaCoSo=k.MaCoSo
        WHERE k.MaKhieuNai=? FOR UPDATE`, [maKhieuNai]);
     if (!kn) throw AppError.khongTimThay('Không tìm thấy khiếu nại');
@@ -662,6 +845,11 @@ async function thuHoiKhieuNai(maQuanTri, maKhieuNai, { lyDo }) {
           daThuHoiGay = true;
         }
       }
+    }
+    // G11.K4: khiếu nại `service` đã chấp nhận có khoản hoàn buộc chủ sân (đơn bị từ chối thanh toán) mà chưa chuyển → chốt declined.
+    let daChotKhoanHoan = false;
+    if (kn.trangThai === 'upheld' && kn.loai === 'service' && kn.maHoanTien) {
+      daChotKhoanHoan = await hoanTienService.chotKhongHoanKhiThuHoiPhat(ketNoi, kn.maHoanTien, `Khiếu nại đã bị thu hồi: ${lyDo}`);
     }
     // Kháng nghị chưa xử lý của khiếu nại này không còn đối tượng → huỷ (đã xử lý thì giữ làm lịch sử).
     await ketNoi.query(
@@ -729,7 +917,7 @@ async function thuHoiKhieuNai(maQuanTri, maKhieuNai, { lyDo }) {
       ...tham, khoa: `complaint_revoked_khach:${maKhieuNai}`,
     });
 
-    return { maKhieuNai: Number(maKhieuNai), daThuHoi: daThuHoiGay, soLanViPham, daMoKhoaChuSan };
+    return { maKhieuNai: Number(maKhieuNai), daThuHoi: daThuHoiGay, soLanViPham, daMoKhoaChuSan, daChotKhoanHoan };
   });
 }
 
@@ -757,6 +945,6 @@ async function datKhoaDatMoi(maQuanTri, maChuSan, { khoa, lyDo }) {
 }
 
 module.exports = {
-  SO_LAN_KHOA, xacDinhMucXuLy, maKhieuNaiHienThi, guiKhieuNai, guiKhieuNaiHoanTien, lietKeKhieuNaiCuaChuSan, phanHoiKhieuNai, lietKeKhieuNaiCuaKhach, lietKeKhieuNai, xuLyKhieuNai,
+  SO_LAN_KHOA, PHAN_LOAI, DANH_SACH_PHAN_LOAI, xacDinhMucXuLy, maKhieuNaiHienThi, guiKhieuNai, guiKhieuNaiHoanTien, lietKeKhieuNaiCuaChuSan, phanHoiKhieuNai, lietKeKhieuNaiCuaKhach, lietKeKhieuNai, xuLyKhieuNai,
   khangNghiKhieuNai, lietKeKhangNghi, xuLyKhangNghi, thuHoiKhieuNai, datKhoaDatMoi,
 };

@@ -49,8 +49,9 @@ ungDung.get('/api/suc-khoe/co-so-du-lieu', xuLyBatDongBo(async (_yeuCau, phanHoi
 }));
 // Realtime: sau mỗi yêu cầu ghi thành công → phát `du-lieu:doi` (xem realtime/tuDongPhat.js).
 ungDung.use('/api', tuDongPhat);
-ungDung.use('/api', require('./routes/suKien'));
 ungDung.use('/api/tai-khoan', require('./routes/auth'));
+// Đội nhóm công khai (xem danh sách/chi tiết khi chưa đăng nhập) phải đứng TRƯỚC customer.js vì router đó chặn đăng nhập mọi đường dẫn còn lại.
+ungDung.use('/api/khach', require('./routes/communityCongKhai'));
 ungDung.use('/api/khach', require('./routes/customer'));
 ungDung.use('/api/khach/chat', require('./routes/communityChat'));
 ungDung.use('/api/khach', require('./routes/community'));
