@@ -13,7 +13,16 @@ const { khongTimThayDuongDan, xuLyLoi } = require('./middlewares/errorHandler');
 const { tuDongPhat } = require('./realtime/tuDongPhat');
 
 const ungDung = express();
-ungDung.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+ungDung.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  hsts: false, // chỉ bật khi server chạy sau HTTPS
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      'upgrade-insecure-requests': null, // không ép request con lên HTTPS
+    },
+  },
+}));
 ungDung.use(cors({ origin: cauHinh.nguonTruyCap === '*' ? true : cauHinh.nguonTruyCap.split(',') }));
 ungDung.use(express.json({ limit: '1mb' }));
 if (cauHinh.moiTruong !== 'test') ungDung.use(morgan('dev'));
