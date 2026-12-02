@@ -215,7 +215,7 @@ module.exports = {
       }),
     },
     '/api/khach/co-so/danh-sach': {
-      get: endpoint('Danh sách tất cả cơ sở đang hoạt động (cho trang chủ)', 'Khách hàng'),
+      get: endpoint('Danh sách tất cả cơ sở đang hoạt động (cho trang chủ); mỗi cơ sở kèm `tenChuSan` và `anhChuSan` (avatar chủ sân, mặc định `/tep-tai-len/avatar/default-user.jpg`)', 'Khách hàng'),
     },
     '/api/khach/co-so/{maCoSo}': {
       get: endpoint('Xem chi tiết cơ sở (có `soPhutDatToiThieu` và `soPhutTreToiDa` để hiển thị trước khi đặt; G17 YC-3: thêm `soDienThoaiPhu` = SĐT phụ của chủ sân, null nếu không có hoặc trùng `soDienThoai`)', 'Khách hàng', { params: maCoSo }),
