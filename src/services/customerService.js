@@ -793,8 +793,9 @@ async function layDanhSachCoSo() {
        cs.DiemTrungBinh AS diemTrungBinh, cs.SoDanhGia AS soDanhGia,
        (SELECT COUNT(*) FROM San s WHERE s.MaCoSo=cs.MaCoSo AND s.TrangThai='active' AND ${SAN_CHUA_XOA('s')}) AS soSan,
        COALESCE((SELECT a.DuongDan FROM AnhCoSo a WHERE a.MaCoSo=cs.MaCoSo AND a.LaAnhBia=1
-        ORDER BY a.ThuTu, a.MaAnh LIMIT 1), '${ANH_MAC_DINH.coso}') AS duongDanAnh
-     FROM CoSo cs
+        ORDER BY a.ThuTu, a.MaAnh LIMIT 1), '${ANH_MAC_DINH.coso}') AS duongDanAnh,
+       u.HoTen AS tenChuSan, u.AnhDaiDien AS anhChuSan
+     FROM CoSo cs LEFT JOIN NguoiDung u ON u.MaNguoiDung=cs.MaChuSan
      WHERE cs.TrangThai='active'
        AND EXISTS (SELECT 1 FROM San s WHERE s.MaCoSo=cs.MaCoSo AND s.TrangThai='active' AND ${SAN_CHUA_XOA('s')})
      ORDER BY cs.DiemTrungBinh DESC, cs.MaCoSo`);
