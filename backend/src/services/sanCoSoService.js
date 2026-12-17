@@ -38,7 +38,9 @@ async function demKhachConLai(ketNoi, cacMaSan) {
      WHERE MaSan IN (${cho}) AND TrangThai='active'
        AND (NgayKetThuc IS NULL OR NgayKetThuc >= CURDATE())`,
     cacMaSan);
-  return { soDon: Number(don.so), soLichCoDinh: Number(lich.so) };
+  return {
+    soDon: Number(don.so), soLichCoDinh: Number(lich.so),
+  };
 }
 
 function chanNeuConKhach({ soDon, soLichCoDinh }, doiTuong, hanhDong) {

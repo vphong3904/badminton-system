@@ -18,14 +18,6 @@ exports.hoanThanhHoanTien = xuLyBatDongBo(async (yeuCau, phanHoi) => {
   thanhCong(phanHoi, await dichVu.hoanThanhHoanTien(
     yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maThanhToan, yeuCau.file)); // ảnh chứng từ (field anhChungTu)
 });
-// PNG QR hoàn tiền trả thẳng (không bọc envelope) để web tải về máy; lỗi vẫn đi qua errorHandler thành JSON.
-exports.anhQrHoanTien = xuLyBatDongBo(async (yeuCau, phanHoi) => {
-  const anh = await dichVu.layAnhQrHoanTien(yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maHoanTien);
-  // Nhận diện theo nội dung: nếu nguồn trả SVG thì khai báo đúng image/svg+xml (không gắn nhầm image/png).
-  const laSvg = /^\s*(<\?xml|<svg)/i.test(anh.subarray(0, 64).toString('utf8'));
-  phanHoi.set({ 'Content-Type': laSvg ? 'image/svg+xml' : 'image/png', 'Cache-Control': 'no-store' });
-  phanHoi.send(anh);
-});
 exports.tuChoiHoanTien = xuLyBatDongBo(async (yeuCau, phanHoi) => {
   const ketQua = await dichVu.tuChoiHoanTien(yeuCau.nguoiDung.maNguoiDung, yeuCau.params.maHoanTien, yeuCau.body.lyDo);
   await phatCapNhatDatSan(ketQua.maDatSan);

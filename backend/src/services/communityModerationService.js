@@ -13,7 +13,7 @@ const rutGon = (v, n = 500) => String(v || '').trim().slice(0, n);
 
 async function taoBaoCao(maNguoiBaoCao, { loaiDoiTuong, maDoiTuong, lyDo, noiDung }) {
   if (!cauHinhDoiTuong[loaiDoiTuong]) throw AppError.duLieuKhongHopLe('Loại đối tượng báo cáo không hợp lệ');
-  // G11.E2: kiểm lại ở service (validator đã chặn) cho nơi gọi thẳng.
+  // G11.E2: kiểm lại ở service (validator đã chặn) cho nơi gọi thẳng;
   if (!LY_DO_CONG_DONG.includes(lyDo)) {
     throw AppError.duLieuKhongHopLe('Lý do báo cáo không hợp lệ.', [{ truong: 'lyDo', thongBao: `lyDo phải là một trong: ${LY_DO_CONG_DONG.join(', ')}.` }]);
   }

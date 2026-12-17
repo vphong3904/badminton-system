@@ -131,7 +131,7 @@ async function nhacSapHetHan() {
 //    check-in sẽ tự xác nhận đơn) thì bỏ qua, không hủy. Idempotent: chạy lại không thấy đợt đã chuyển `late_payment`.
 //  - Kết quả: DatSan còn `pending_payment` của đợt → `cancelled` (NguoiHuy='system', LyDoHuy='Qua han duyet', NgayHuy=NOW(), HetHanGiuCho=NULL
 //    → slot nhả vì chỉ pending_payment/confirmed/checked_in là bận); LichCoDinh → `cancelled`; ThanhToan → `late_payment` (giữ ảnh,
-//    LyDoLoi='Chu san khong duyet kip han'); HoanTien 100% loại `owner_cancel` (hạn refund_deadline_minutes_owner_cancel = 30', Q18),
+//    LyDoLoi='Chu san khong duyet kip han'); HoanTien 100% loại `owner_cancel` (hạn refund_deadline_minutes_auto_cancel = 1440' = 24 giờ),
 //    số tiền = ThanhToan.SoTien (tổng khách đã chuyển của đợt); ảnh chứng từ khách gửi được giữ nguyên làm bằng chứng.
 //  - Thông báo (J5c/d) + nhật ký `tu_huy_qua_han_duyet` trong cùng giao dịch; realtime phát sau commit.
 //  - chotDonQuaGioChoi giữ làm lưới an toàn (đơn đã cancelled không còn là pending_payment nên bị bỏ qua).
@@ -176,9 +176,8 @@ async function huyDonQuaHanDuyet() {
          WHERE MaThanhToan=? AND TrangThai='confirming'`, [maThanhToan]);
       // taoYeuCauHoan đồng bộ luôn ThanhToan.TrangThaiHoanTien='processing' + SoTienHoan (cột cũ cho danh sách/báo cáo).
       const hoanTien = await hoanTienService.taoYeuCauHoan(ketNoi, {
-        maThanhToan, maDatSan: tt.maDatSan, loai: 'owner_cancel', soTien: tt.soTien, tyLe: 100,
+        maThanhToan, maDatSan: tt.maDatSan, loai: 'owner_cancel', soTien: tt.soTien, tyLe: 100, tuHuyQuaHanDuyet: true,
         lyDo: 'Chủ sân không duyệt thanh toán kịp hạn, hệ thống tự hủy đơn',
-        khoaHan: 'auto_cancel', // G17 YC-1: hạn 24 giờ riêng cho đơn tự hủy (không dùng 30' của chủ sân hủy)
       });
       await nhatKy.ghiNhatKy(ketNoi, {
         maNguoiThucHien: null, hanhDong: 'tu_huy_qua_han_duyet', doiTuong: 'ThanhToan', maDoiTuong: maThanhToan,
@@ -186,9 +185,9 @@ async function huyDonQuaHanDuyet() {
       });
       const tham = { loaiThamChieu: 'booking', maThamChieu: tt.maDatSan };
       const soTienChu = dinhDangTien(tt.soTien);
-      const hanPhutHoan = await hoanTienService.layHanHoanPhut(ketNoi, 'owner_cancel', 'auto_cancel');
+      const hanPhutHoan = await hoanTienService.layHanHoanPhut(ketNoi, 'owner_cancel', true);
       const hanChu = hoanTienService.dinhDangThoiGianPhut(hanPhutHoan);
-      // (c) chủ sân: báo quá hạn (mốc cuối của chuỗi nhắc) + phải hoàn 100% trong hạn ngắn.
+      // (c) chủ sân: báo quá hạn (mốc cuối của chuỗi nhắc) + phải hoàn 100% trong hạn 24 giờ.
       await guiThongBao(ketNoi, {
         maNguoiDung: tt.maChuSan, loai: 'booking_cancelled', tieuDe: 'Đơn đã tự hủy do bạn không duyệt kịp',
         noiDung: `Đơn ${tt.maDon} tại ${tt.tenCoSo} đã tự hủy do bạn không duyệt kịp; bạn phải hoàn 100% = ${soTienChu} trong ${hanChu}. `

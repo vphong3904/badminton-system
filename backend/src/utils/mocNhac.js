@@ -6,8 +6,6 @@
 //   conPhut      : số phút còn lại đến hạn (làm tròn lên, ≥ 1)
 //   cacMoc       : mảng số phút (vd [20,10,5])
 //   tongHanPhut  : tổng độ dài hạn (phút); null = không giới hạn
-// G17 ví dụ: bộ mốc dài 2880/1440/720/360/60/30/10 — khoản hạn 48h (2880') nhắc 1440/720/360/60/30/10 (mốc 2880 = tổng hạn nên bỏ);
-// khoản hạn 24h (1440', hệ thống tự hủy) nhắc 720/360/60/30/10; mốc 48h chỉ có khi tổng hạn > 48h (vd refund_grace_hours).
 // Trả mốc (số phút) hoặc null nếu chưa tới mốc nào.
 function chonMocNhac(conPhut, cacMoc, tongHanPhut = null) {
   const cacMocHopLe = (cacMoc || []).filter((moc) => tongHanPhut === null || tongHanPhut === undefined || moc < tongHanPhut);

@@ -80,10 +80,10 @@ dinhTuyen.patch('/dat-san/:maDatSan/huy', kiemTraHopLe(kiemTraBaoCao.huyDonOwner
 dinhTuyen.get('/khieu-nai', kiemTraHopLe(kiemTraDuLieu.danhSachKhieuNai), dieuKhien.lietKeKhieuNai);
 dinhTuyen.post('/khieu-nai/:maKhieuNai/phan-hoi', kiemTraHopLe(kiemTraDuLieu.phanHoiKhieuNai), dieuKhien.phanHoiKhieuNai);
 // G5.5: kháng nghị quyết định chấp nhận khiếu nại (1 lần, trong appeal_hours = 24h).
-// Multipart — `noiDung` 10–3000 ký tự + `anhBangChung` 0–5 ảnh (không bắt buộc; kiểm số ảnh tối đa ở service).
+// G9.C9: multipart — `noiDung` 10–1000 ký tự + `anhBangChung` 1–3 ảnh (bắt buộc ≥1; kiểm ở service).
 // multer chạy TRƯỚC zod để body multipart có dữ liệu; lỗi dữ liệu thì xoá ảnh đã tải (giống PATCH /quan-tri/khieu-nai/:id/xu-ly).
 dinhTuyen.post('/khieu-nai/:maKhieuNai/khang-nghi',
-  taiTep.array('anhBangChung', 5),
+  taiTep.array('anhBangChung', 3),
   (yeuCau, phanHoi, tiep) => kiemTraHopLe(kiemTraDuLieu.khangNghiKhieuNai)(yeuCau, phanHoi, (loi) => {
     if (loi) (yeuCau.files || []).forEach((tep) => fs.unlink(tep.path, () => {}));
     tiep(loi);
@@ -93,8 +93,6 @@ dinhTuyen.get('/hoan-tien', kiemTraHopLe(kiemTraBaoCao.danhSachHoanTien), donDat
 // G4: kèm ảnh chứng từ chuyển khoản hoàn (multipart, field `anhChungTu`, bắt buộc).
 dinhTuyen.post('/hoan-tien/:maThanhToan/hoan-thanh', kiemTraHopLe(kiemTraBaoCao.hoanThanhHoanTien),
   taiTep.single('anhChungTu'), donDatSan.hoanThanhHoanTien);
-// Ảnh PNG mã QR chuyển khoản hoàn (nút "Tải ảnh QR về máy" ở web), trả thẳng image/png.
-dinhTuyen.get('/hoan-tien/:maHoanTien/anh-qr.png', kiemTraHopLe(kiemTraBaoCao.anhQrHoanTien), donDatSan.anhQrHoanTien);
 // G11.J12: chủ sân từ chối hoàn tiền cho đơn tự hủy quá hạn duyệt (body {lyDo 10–500}).
 dinhTuyen.post('/hoan-tien/:maHoanTien/tu-choi', kiemTraHopLe(kiemTraBaoCao.tuChoiHoanTien), donDatSan.tuChoiHoanTien);
 dinhTuyen.get('/bao-cao/doanh-thu', kiemTraHopLe(kiemTraBaoCao.doanhThu), baoCao.layDoanhThu);

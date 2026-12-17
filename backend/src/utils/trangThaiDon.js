@@ -123,9 +123,4 @@ function ganTrangThaiHienThi(don) {
   return { ...don, trangThaiHienThi: ma, nhanTrangThai: nhan, nhomTrangThai: nhom };
 }
 
-// G17.E: trạng thái ThanhToan tính là "đã thanh toán" để khách được khiếu nại (đã gửi ảnh chuyển khoản / được duyệt / bị chủ sân từ chối ...).
-// 'pending' (mới giữ chỗ, chưa trả) và 'expired' (không trả kịp) KHÔNG có trong danh sách → đơn đó không có nút Khiếu nại.
-// Đơn bị hệ thống tự hủy do quá hạn duyệt (auto_cancelled_*) luôn được khiếu nại, xét riêng ở nơi dùng.
-const DA_THANH_TOAN = ['confirming', 'success', 'failed', 'overdue', 'underpaid', 'reconciling', 'late_payment'];
-
-module.exports = { tinhTrangThaiHienThi, ganTrangThaiHienThi, BANG_TRANG_THAI, NHOM, LY_DO_HUY_QUA_HAN_DUYET, DA_THANH_TOAN };
+module.exports = { tinhTrangThaiHienThi, ganTrangThaiHienThi, BANG_TRANG_THAI, NHOM, LY_DO_HUY_QUA_HAN_DUYET };

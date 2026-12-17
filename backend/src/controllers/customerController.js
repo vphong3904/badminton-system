@@ -1,15 +1,11 @@
 const dichVu = require('../services/customerService');
 const dichVuKhieuNai = require('../services/complaintService');
-const dichVuCongDong = require('../services/communityModerationService');
 const xuLyBatDongBo = require('../utils/asyncHandler');
 const { thanhCong, daTao } = require('../utils/response');
 const { phatCapNhatDatSan, phatNhieuCapNhatDatSan } = require('../realtime/datSan');
 
 const xuLy = (hamXuLy, dinhDang = thanhCong) =>
   xuLyBatDongBo(async (yeuCau, phanHoi) => dinhDang(phanHoi, await hamXuLy(yeuCau)));
-
-// Khách báo cáo bài tìm người / đội nhóm (loaiDoiTuong = player_post | team).
-exports.baoCaoCongDong = xuLy((yeuCau) => dichVuCongDong.taoBaoCao(yeuCau.nguoiDung.maNguoiDung, yeuCau.body), daTao);
 
 exports.timCoSo = xuLy((yeuCau) => dichVu.timCoSo(yeuCau.query));
 exports.layDanhSachCoSo = xuLy(() => dichVu.layDanhSachCoSo());

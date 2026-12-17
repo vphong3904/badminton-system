@@ -8,8 +8,6 @@ const ngay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày phải dạng YYYY-M
   }, 'Ngày không hợp lệ');
 const gio = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ phải dạng HH:MM')
   .refine((giaTri) => /:(00|30)$/.test(giaTri), 'Giờ phải theo mốc 30 phút (HH:00 hoặc HH:30).');
-// Riêng tìm cơ sở theo khung giờ: nhận phút bất kỳ (00–59); BE tự mở rộng ra mốc 30 phút bao trùm khoảng giờ.
-const gioTuDo = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ phải dạng HH:MM');
 const maSo = z.coerce.number().int().positive();
 
 const khungGio = {
@@ -24,8 +22,8 @@ exports.timCoSo = {
   query: z.object({
     // Ngày + giờ bắt đầu + giờ kết thúc đi chung: có 1 thì phải có đủ 3.
     ngay: ngay.optional(),
-    gioBatDau: gioTuDo.optional(),
-    gioKetThuc: gioTuDo.optional(),
+    gioBatDau: gio.optional(),
+    gioKetThuc: gio.optional(),
     tinhThanh: z.string().trim().min(2).max(80).optional(),
     quanHuyen: z.string().trim().min(2).max(80).optional(),
     // Khoảng giá/giờ (VNĐ): nhập cả tối thiểu lẫn tối đa.
@@ -155,6 +153,11 @@ exports.guiDanhGia = {
       .max(1000, 'Bình luận tối đa 1000 ký tự.').optional(),
   }),
 };
+// G4: khách xác nhận đã nhận / báo chưa nhận khoản hoàn (theo maHoanTien).
+exports.hoanTienKhach = {
+  params: z.object({ maHoanTien: maSo }),
+  body: z.object({ ghiChu: z.string().trim().max(255, 'Ghi chú tối đa 255 ký tự.').optional() }).default({}),
+};
 // Huỷ đơn: có tiền hoàn thì body PHẢI có taiKhoanHoan (BE kiểm tra lại theo số tiền hoàn thật).
 exports.huyDatSan = {
   params: z.object({ maDatSan: maSo }),
@@ -169,7 +172,7 @@ exports.huyDatSan = {
     }).optional(),
   }).default({}),
 };
-// Khiếu nại hoàn tiền (app cũ gọi trực tiếp theo maHoanTien): khoản đã quá hạn hoàn, bị chủ sân từ chối, hoặc chủ sân báo đã hoàn mà khách chưa nhận (G17.E).
+// Khách báo "Chưa nhận được tiền hoàn" (khiếu nại gửi chủ sân + Admin) — chỉ khi chủ sân chưa hoàn quá 30 phút.
 exports.khieuNaiHoanTien = {
   params: z.object({ maHoanTien: maSo }),
   body: z.object({
@@ -192,29 +195,15 @@ exports.thongTinHoanTien = {
   }),
 };
 
-// Khiếu nại (mọi đơn đặt qua app) — form khiếu nại DUY NHẤT của app.
-// G14: khách BẮT BUỘC chọn `phanLoai` (lý do); `moTa` là mô tả thêm (tùy chọn), RIÊNG `phanLoai='khac'` BẮT BUỘC `moTa` ≥ 5 ký tự.
-// `noiDung` giữ lại cho app cũ (chưa có phanLoai): 10–1000 ký tự.
-// G17.E: 6 lý do (thêm da_hoan_chua_nhan = "Chưa nhận được tiền hoàn"); nhãn tiếng Việt xem complaintService.PHAN_LOAI.
-const PHAN_LOAI_KHIEU_NAI = ['cham_duyet', 'tu_choi_hoan_tien', 'da_hoan_chua_nhan', 'tu_choi_thanh_toan', 'chua_hoan_tien', 'khac'];
+// Khiếu nại chủ sân (mọi đơn đặt qua app, mỗi đơn 1 lần).
 exports.guiKhieuNai = {
   params: z.object({ maDatSan: maSo }),
   body: z.object({
-    phanLoai: z.enum(PHAN_LOAI_KHIEU_NAI, { error: 'Vui lòng chọn lý do khiếu nại.' }).optional(),
-    moTa: z.string().trim().max(700, 'Mô tả tối đa 700 ký tự.').optional(),
     noiDung: z.string({ error: 'Vui lòng nhập nội dung khiếu nại.' }).trim()
       .min(10, 'Nội dung khiếu nại tối thiểu 10 ký tự.')
-      .max(1000, 'Nội dung khiếu nại tối đa 1000 ký tự.').optional(),
+      .max(1000, 'Nội dung khiếu nại tối đa 1000 ký tự.'),
     // 'at_cancel': bấm ngay sau khi huỷ; còn lại BE tự suy ra từ trạng thái đơn.
     giaiDoan: z.enum(['at_cancel', 'after_cancel']).optional(),
-  }).refine((duLieu) => duLieu.phanLoai !== undefined || duLieu.noiDung !== undefined, {
-    message: 'Vui lòng chọn lý do khiếu nại.',
-    path: ['phanLoai'],
-  }).superRefine((duLieu, ctx) => {
-    // "Lý do khác" bắt buộc có mô tả ≥ 5 ký tự (các lý do còn lại: mô tả tùy chọn).
-    if (duLieu.phanLoai === 'khac' && (duLieu.moTa || '').length < 5) {
-      ctx.addIssue({ code: 'custom', path: ['moTa'], message: 'Vui lòng nhập mô tả cho lý do khác (ít nhất 5 ký tự).' });
-    }
   }),
 };
 
@@ -239,7 +228,7 @@ const LY_DO_BAO_CAO = ['inappropriate', 'misleading', 'spam', 'harassment', 'fra
 // Báo cáo bài tìm người / đội nhóm; UNIQUE trong BaoCaoViPham bảo đảm mỗi khách chỉ báo một lần/đối tượng.
 exports.baoCaoCongDong = {
   body: z.object({
-    loaiDoiTuong: z.enum(['player_post', 'team'], { error: 'loaiDoiTuong chỉ nhận: player_post, team.' }),
+    loaiDoiTuong: z.enum(['player_post', 'team']),
     maDoiTuong: maSo,
     // G11.E1 (NGHIEP_VU_G11 §10): mã lý do dùng chung FE/BE; FE phải gửi MÃ, không gửi nhãn tiếng Việt.
     lyDo: z.enum(LY_DO_BAO_CAO, {

@@ -60,7 +60,7 @@ dinhTuyen.patch('/san/:maSan/mo', kiemTraHopLe(kiemTraDuLieu.maSan), dieuKhien.m
 dinhTuyen.delete('/san/:maSan', kiemTraHopLe(kiemTraDuLieu.dongXoaSan), dieuKhien.xoaSan);
 dinhTuyen.patch('/co-so/:maCoSo/dong', kiemTraHopLe(kiemTraDuLieu.dongXoaCoSo), dieuKhien.dongCoSo);
 dinhTuyen.patch('/co-so/:maCoSo/mo', kiemTraHopLe(kiemTraDuLieu.maCoSo), dieuKhien.moCoSo);
-// Khóa/mở khóa cơ sở trực tiếp.
+// G7.9: khóa/mở khóa cơ sở trực tiếp.
 dinhTuyen.patch('/co-so/:maCoSo/khoa', kiemTraHopLe(kiemTraDuLieu.khoaCoSo), dieuKhien.khoaCoSo);
 dinhTuyen.patch('/co-so/:maCoSo/mo-khoa', kiemTraHopLe(kiemTraDuLieu.moKhoaCoSo), dieuKhien.moKhoaCoSo);
 dinhTuyen.delete('/co-so/:maCoSo', kiemTraHopLe(kiemTraDuLieu.dongXoaCoSo), dieuKhien.xoaCoSo);

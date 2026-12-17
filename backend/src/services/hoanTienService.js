@@ -2,16 +2,14 @@
 // Nguồn sự thật = bảng HoanTien. Các cột hoàn cũ trong ThanhToan (TrangThaiHoanTien, SoTienHoan, *TaiKhoanHoan) được GHI ĐỒNG BỘ
 // ở `dongBoThanhToan` để danh sách đơn / báo cáo doanh thu cũ vẫn đọc được.
 //
-// Vòng đời: waiting_info → processing → refunded (đóng; G17.E: bỏ nút khách "Đã nhận / Chưa nhận" — khách chưa nhận được tiền thì KHIẾU NẠI
-//           lý do da_hoan_chua_nhan; Admin chấp nhận → refunded quay lại processing với hạn mới). `received`/`not_received` chỉ còn ở dữ liệu cũ.
-//           processing/not_received: nhắc theo mốc trước HanHoan (refund_expiring; G17.F: bộ mốc dài 48h/24h/12h/6h/60'/30'/10', mốc ≤ 60' = khẩn); qua HanHoan + refund_overdue_grace_minutes → escalated NGAY (G9.C5).
+// Vòng đời: waiting_info → processing → refunded → received (đóng)
+//                                         ↘ not_received (khách báo chưa nhận, vẫn tính HanHoan cũ) → refunded ...
+//           processing/not_received: nhắc theo mốc trước HanHoan (refund_expiring); qua HanHoan + refund_overdue_grace_minutes → escalated NGAY (G9.C5).
 //           (refund_grace_hours chỉ còn dùng làm hạn mới khi Admin chấp nhận khiếu nại hoàn tiền.)
 //           processing/waiting_info → declined: chủ sân từ chối hoàn khoản của đơn tự hủy quá hạn duyệt (G11.J12), lý do bắt buộc; khách
 //           khiếu nại → Admin chấp nhận thì quay lại processing (hạn mới = refund_grace_hours), bác thì giữ declined (chốt). Khoản hoàn
 //           sinh từ khiếu nại bị thu hồi gậy mà chưa chuyển cũng chuyển declined (G11.K4).
-//           Hạn HanHoan theo HoanTien.Loai, tính PHÚT (G9.C2, đổi ở G17 YC-1): cancel 2880' (48 giờ), owner_cancel/closure/incident 30',
-//           overpay theo hạn khách hủy (48 giờ), late_proof Admin xử lý. Riêng khoản do HỆ THỐNG TỰ HỦY (quá hạn duyệt) vẫn loại owner_cancel
-//           nhưng dùng khoá hạn riêng `refund_deadline_minutes_auto_cancel` = 1440' (24 giờ) qua tham số `khoaHan: 'auto_cancel'`.
+//           Hạn HanHoan theo HoanTien.Loai, tính PHÚT (G9.C2): cancel 2880' (48 giờ), tự hủy quá hạn duyệt 1440' (24 giờ), owner_cancel/closure/incident 30', overpay tạm 48 giờ, late_proof Admin xử lý.
 // Chứng từ hoàn = ẢNH chuyển khoản (bắt buộc), không dùng mã giao dịch. Hệ thống không giữ/chuyển/hoàn tiền thay chủ sân:
 // Admin cũng chỉ được đánh dấu "đã hoàn" khi có ảnh chứng từ.
 const fs = require('fs/promises');
@@ -27,11 +25,11 @@ const LOAI = ['cancel', 'owner_cancel', 'closure', 'incident', 'overpay', 'late_
 // Còn việc phải làm phía người chuyển tiền (chủ sân/Admin).
 const TRANG_THAI_CHO_HOAN = ['processing', 'not_received', 'escalated'];
 // G9.C2: hạn hoàn tính bằng PHÚT (để hạn 30 phút không bị làm tròn thành giờ).
-const HAN_KHACH_HUY_MAC_DINH_PHUT = 2880; // 48 giờ (G17 YC-1; trước đó 3 ngày)
-const HAN_TU_HUY_MAC_DINH_PHUT = 1440; // 24 giờ: hệ thống tự hủy do chủ sân không duyệt kịp (G17 YC-1)
+const HAN_KHACH_HUY_MAC_DINH_PHUT = 2880; // 48 giờ (2 ngày)
 const HAN_CHU_SAN_HUY_MAC_DINH_PHUT = 30;
+const HAN_TU_HUY_QUA_HAN_DUYET_MAC_DINH_PHUT = 1440; // 24 giờ: đơn hệ thống tự hủy vì chủ sân không duyệt kịp
 const HAN_LATE_PROOF_PHUT = 24 * 60; // late_proof do Admin xử lý (giữ nguyên 24 giờ như cũ), khoản waiting_info nên job không đụng tới
-// Loại hoàn → khoá cấu hình hạn (phút). overpay: TẠM dùng hạn khách hủy (48 giờ) (điểm mở §8.1 kế hoạch G9 / Q26 G17).
+// Loại hoàn → khoá cấu hình hạn (phút). overpay: TẠM dùng hạn 48 giờ (điểm mở §8.1 kế hoạch G9, chốt sau).
 const KHOA_HAN_THEO_LOAI = {
   cancel: ['refund_deadline_minutes_customer_cancel', HAN_KHACH_HUY_MAC_DINH_PHUT],
   overpay: ['refund_deadline_minutes_customer_cancel', HAN_KHACH_HUY_MAC_DINH_PHUT],
@@ -40,36 +38,27 @@ const KHOA_HAN_THEO_LOAI = {
   incident: ['refund_deadline_minutes_owner_cancel', HAN_CHU_SAN_HUY_MAC_DINH_PHUT],
 };
 
-// Khoá hạn riêng theo ngữ cảnh tạo khoản (không thêm ENUM Loai): 'auto_cancel' = hệ thống tự hủy do quá hạn duyệt.
-const KHOA_HAN_THEO_NGU_CANH = {
-  auto_cancel: ['refund_deadline_minutes_auto_cancel', HAN_TU_HUY_MAC_DINH_PHUT],
-};
-
-// Hạn hoàn (phút kể từ lúc tạo khoản hoàn) theo HoanTien.Loai; `khoaHan` (tuỳ chọn) ghi đè theo ngữ cảnh (vd 'auto_cancel').
-async function layHanHoanPhut(ketNoi, loai, khoaHan = null) {
-  const cauHinh = (khoaHan && KHOA_HAN_THEO_NGU_CANH[khoaHan]) || KHOA_HAN_THEO_LOAI[loai];
+// Hạn hoàn (phút kể từ lúc tạo khoản hoàn) theo HoanTien.Loai.
+// `tuHuyQuaHanDuyet` = true: khoản hoàn của đơn hệ thống tự hủy vì chủ sân không duyệt kịp (Loai vẫn là owner_cancel) → hạn 24 giờ.
+async function layHanHoanPhut(ketNoi, loai, tuHuyQuaHanDuyet = false) {
+  if (tuHuyQuaHanDuyet && loai === 'owner_cancel') {
+    return layCauHinhSo(ketNoi, 'refund_deadline_minutes_auto_cancel', HAN_TU_HUY_QUA_HAN_DUYET_MAC_DINH_PHUT);
+  }
+  const cauHinh = KHOA_HAN_THEO_LOAI[loai];
   return cauHinh ? layCauHinhSo(ketNoi, cauHinh[0], cauHinh[1]) : HAN_LATE_PROOF_PHUT;
 }
 
-// 30 → "30 phút", 90 → "90 phút", 360 → "6 giờ", 1440 → "24 giờ", 2880 → "48 giờ", 4320 → "72 giờ", 5760 → "4 ngày" (G17 YC-1):
-// bội của 60 và ≤ 72 giờ → "N giờ"; bội của 1440 và > 72 giờ → "N ngày"; còn lại "N phút".
-function dinhDangThoiGianPhut(phut) {
-  const so = Math.round(Number(phut) || 0);
-  if (so >= 60 && so % 60 === 0 && so <= 72 * 60) return `${so / 60} giờ`;
-  if (so > 72 * 60 && so % 1440 === 0) return `${so / 1440} ngày`;
-  return `${so} phút`;
+// Số phút của hạn hoàn để HIỂN THỊ cho khách (`GET /khach/dat-san` → hanHoanPhut). late_proof do Admin xử lý → null (không nêu hạn).
+async function layHanHoanPhutChoKhach(ketNoi, loai, tuHuyQuaHanDuyet = false) {
+  return loai === 'late_proof' ? null : layHanHoanPhut(ketNoi, loai, tuHuyQuaHanDuyet);
 }
 
-// Mốc nhắc ≤ 60 phút còn lại = mức KHẨN (G17.F3): tiêu đề/nội dung ghi "sắp hết hạn".
-const MOC_KHAN_PHUT = 60;
-
-// Thời gian còn lại để đưa vào thông báo (G17.F3): dưới 60 phút và các bội số "tròn" dùng `dinhDangThoiGianPhut`
-// (30 → "30 phút", 1440 → "24 giờ"); số lẻ ≥ 60 phút (job đến trễ, vd 1395) → "23 giờ 15 phút" thay vì "1395 phút".
-function dinhDangConLai(phut) {
-  const so = Math.max(Math.round(Number(phut) || 0), 1);
-  if (so < 60 || so % 60 === 0) return dinhDangThoiGianPhut(so);
-  if (so <= 72 * 60) return `${Math.floor(so / 60)} giờ ${so % 60} phút`;
-  return dinhDangThoiGianPhut(so);
+// 30 → "30 phút", 90 → "90 phút", 360 → "6 giờ", 1440 → "1 ngày", 2880 → "2 ngày" (chỉ gọn khi chia hết).
+function dinhDangThoiGianPhut(phut) {
+  const so = Math.round(Number(phut) || 0);
+  if (so >= 1440 && so % 1440 === 0) return `${so / 1440} ngày`;
+  if (so >= 60 && so % 60 === 0) return `${so / 60} giờ`;
+  return `${so} phút`;
 }
 
 // ThanhToan.TrangThaiHoanTien (enum cũ) tương ứng với trạng thái HoanTien.
@@ -132,12 +121,12 @@ async function layBenLienQuan(ketNoi, maHoanTien) {
 // dùng cho khoản Admin xử lý như late_proof). soTien ≤ 0 → không tạo (trả null).
 // Tài khoản nhận hoàn khách đã nhập trước đó (nếu có) được chép sang từ ThanhToan.
 async function taoYeuCauHoan(ketNoi, {
-  maThanhToan, maDatSan, loai = 'cancel', soTien, tyLe = null, lyDo = null, trangThai = 'processing', khoaHan = null,
+  maThanhToan, maDatSan, loai = 'cancel', soTien, tyLe = null, lyDo = null, trangThai = 'processing', tuHuyQuaHanDuyet = false,
 }) {
   if (!LOAI.includes(loai)) throw new Error(`Loại hoàn tiền không hợp lệ: ${loai}`);
   const soTienHoan = Math.round(Number(soTien) || 0);
   if (soTienHoan <= 0) return null;
-  const hanPhut = await layHanHoanPhut(ketNoi, loai, khoaHan);
+  const hanPhut = await layHanHoanPhut(ketNoi, loai, tuHuyQuaHanDuyet);
   const [[tk]] = await ketNoi.query(
     `SELECT TenNganHangHoan AS tenNganHang, MaNganHangHoan AS maNganHang, SoTaiKhoanHoan AS soTaiKhoan,
        ChuTaiKhoanHoan AS chuTaiKhoan FROM ThanhToan WHERE MaThanhToan=?`, [maThanhToan]);
@@ -235,21 +224,83 @@ async function danhDauDaHoan(ketNoi, { maHoanTien, nguoi, duongDanAnh }) {
     loai: 'refund_completed',
     tieuDe: 'Bạn đã được hoàn tiền',
     noiDung: `${dinhDangTien(moi.soTien)} của đơn ${ben.maDon} (${ben.tenCoSo}) đã được chuyển hoàn kèm ảnh chứng từ. `
-      + 'Nếu chưa nhận được tiền, bạn có thể khiếu nại ở đơn này.',
+      + 'Vui lòng kiểm tra tài khoản rồi bấm "Đã nhận lại" hoặc "Chưa nhận được".',
     loaiThamChieu: 'booking',
     maThamChieu: moi.maDatSan,
     khoa: `refund_completed:${maHoanTien}:${await soLanDaHoan(ketNoi, maHoanTien)}`,
   });
-  await baoAdminKhieuNaiHoan(ketNoi, maHoanTien, 'refunded', 'Chủ sân đã hoàn tiền cho khoản đang bị khiếu nại',
-    `[${nguoi.vaiTro}] đã chuyển hoàn ${dinhDangTien(moi.soTien)} kèm ảnh chứng từ cho đơn ${ben.maDon}. Admin xem ảnh chứng từ rồi quyết định khiếu nại.`);
+  await baoAdminKhieuNaiHoan(ketNoi, maHoanTien, 'refunded', 'Chủ sân đã hoàn tiền, chờ khách xác nhận',
+    `[${nguoi.vaiTro}] đã chuyển hoàn ${dinhDangTien(moi.soTien)} kèm ảnh chứng từ cho đơn ${ben.maDon}. Chờ khách bấm "Đã nhận lại" rồi bác bỏ/đóng khiếu nại.`);
   return { maHoanTien: Number(maHoanTien), maThanhToan: moi.maThanhToan, trangThaiHoanTien: 'refunded',
     anhChungTuUrl: moi.anhChungTu };
 }
 
-// Mỗi lần chủ sân hoàn lại (sau khi Admin chấp nhận khiếu nại "chưa nhận được tiền hoàn", SoLanChuaNhan +1) cần một thông báo mới → khoá chống trùng theo số lần.
+// Mỗi lần chủ sân hoàn lại sau khi khách báo chưa nhận cần một thông báo mới → khoá chống trùng theo số lần.
 async function soLanDaHoan(ketNoi, maHoanTien) {
   const [[dong]] = await ketNoi.query('SELECT SoLanChuaNhan AS n FROM HoanTien WHERE MaHoanTien=?', [maHoanTien]);
   return dong?.n ?? 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Khách xác nhận đã nhận lại tiền → received (đóng).
+async function khachXacNhan(ketNoi, maKhach, maHoanTien) {
+  const hoanTien = await layTheoMa(ketNoi, maHoanTien, true);
+  const ben = hoanTien ? await layBenLienQuan(ketNoi, maHoanTien) : {};
+  if (!hoanTien || Number(ben.maKhachHang) !== Number(maKhach)) {
+    throw AppError.khongTimThay('Không tìm thấy yêu cầu hoàn tiền');
+  }
+  if (hoanTien.trangThai === 'received') {
+    return { maHoanTien: Number(maHoanTien), trangThaiHoanTien: 'received' }; // bấm lặp: coi như xong
+  }
+  if (hoanTien.trangThai !== 'refunded') {
+    throw AppError.biTrung('Khoản hoàn này chưa được chủ sân chuyển, chưa thể xác nhận đã nhận.', 'REFUND_NOT_SENT');
+  }
+  await ketNoi.query("UPDATE HoanTien SET TrangThai='received', NgayKhachXacNhan=NOW() WHERE MaHoanTien=?", [maHoanTien]);
+  await dongBoThanhToan(ketNoi, { ...hoanTien, trangThai: 'received', ngayHoan: hoanTien.ngayHoan });
+  await ghiNhatKy(ketNoi, maKhach, 'khach_xac_nhan_da_nhan_hoan', maHoanTien, `Khách xác nhận đã nhận ${dinhDangTien(hoanTien.soTien)}`);
+  await guiThongBao(ketNoi, {
+    maNguoiDung: ben.maChuSan,
+    loai: 'refund_received',
+    tieuDe: 'Khách đã nhận lại tiền',
+    noiDung: `Khách xác nhận đã nhận ${dinhDangTien(hoanTien.soTien)} cho đơn ${ben.maDon}. Khoản hoàn đã đóng.`,
+    loaiThamChieu: 'payment',
+    maThamChieu: hoanTien.maThanhToan,
+    khoa: `refund_received:${maHoanTien}`,
+  });
+  await baoAdminKhieuNaiHoan(ketNoi, maHoanTien, 'received', 'Khách đã xác nhận nhận được tiền hoàn',
+    `khách xác nhận đã nhận ${dinhDangTien(hoanTien.soTien)} của đơn ${ben.maDon}. Có thể bác bỏ khiếu nại để đóng vụ việc.`);
+  return { maHoanTien: Number(maHoanTien), trangThaiHoanTien: 'received' };
+}
+
+// Khách báo chưa nhận được → not_received. Vẫn tính HanHoan cũ (không gia hạn): quá hạn thì job nhắc/leo thang như cũ.
+async function khachBaoChuaNhan(ketNoi, maKhach, maHoanTien, ghiChu = null) {
+  const hoanTien = await layTheoMa(ketNoi, maHoanTien, true);
+  const ben = hoanTien ? await layBenLienQuan(ketNoi, maHoanTien) : {};
+  if (!hoanTien || Number(ben.maKhachHang) !== Number(maKhach)) {
+    throw AppError.khongTimThay('Không tìm thấy yêu cầu hoàn tiền');
+  }
+  if (hoanTien.trangThai !== 'refunded') {
+    throw AppError.biTrung(
+      hoanTien.trangThai === 'received'
+        ? 'Bạn đã xác nhận nhận được tiền rồi.'
+        : 'Khoản hoàn này chưa được chủ sân chuyển.',
+      'REFUND_NOT_SENT');
+  }
+  await ketNoi.query(
+    `UPDATE HoanTien SET TrangThai='not_received', SoLanChuaNhan=SoLanChuaNhan+1, GhiChuKhach=?, NgayHoan=NULL
+     WHERE MaHoanTien=?`,
+    [ghiChu ? String(ghiChu).slice(0, 255) : null, maHoanTien]);
+  const moi = await layTheoMa(ketNoi, maHoanTien);
+  await dongBoThanhToan(ketNoi, moi); // → processing, NgayHoan NULL (chưa tính là đã hoàn trong báo cáo)
+  await ghiNhatKy(ketNoi, maKhach, 'khach_bao_chua_nhan_hoan', maHoanTien, ghiChu || 'Khách báo chưa nhận được tiền hoàn');
+  const noiDung = `Khách báo CHƯA nhận được ${dinhDangTien(hoanTien.soTien)} của đơn ${ben.maDon}. `
+    + 'Vui lòng kiểm tra lại chuyển khoản (đúng tài khoản/số tiền) và tải ảnh chứng từ mới.';
+  const lanNay = (await soLanDaHoan(ketNoi, maHoanTien));
+  await guiThongBao(ketNoi, {
+    maNguoiDung: ben.maChuSan, loai: 'refund_not_received', tieuDe: 'Khách chưa nhận được tiền hoàn',
+    noiDung, loaiThamChieu: 'payment', maThamChieu: hoanTien.maThanhToan, khoa: `refund_not_received:${maHoanTien}:${lanNay}`,
+  });
+  return { maHoanTien: Number(maHoanTien), trangThaiHoanTien: 'not_received', hanHoan: hoanTien.hanHoan };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -351,10 +402,9 @@ async function leoThang(ketNoi, maHoanTien) {
     loaiThamChieu: 'booking', maThamChieu: hoanTien.maDatSan, khoa: `refund_escalated_khach:${maHoanTien}`,
   });
   await guiThongBao(ketNoi, {
-    // G17.F4: thông báo "quá hạn hoàn tiền" cho chủ sân — đúng 1 lần/khoản nhờ khoá `refund_escalated_chu_san:<ma>`.
-    maNguoiDung: ben.maChuSan, loai: 'refund_escalated', tieuDe: 'Quá hạn hoàn tiền cho khách',
-    noiDung: `Quá hạn hoàn tiền: đơn ${ben.maDon} (${ben.tenCoSo}) cần hoàn ${dinhDangTien(hoanTien.soTien)} cho khách đã quá hạn và được chuyển cho Admin xử lý. `
-      + 'Bạn vẫn có thể chuyển khoản và tải ảnh chứng từ trong mục Hoàn tiền ngay để hoàn tất.',
+    maNguoiDung: ben.maChuSan, loai: 'refund_escalated', tieuDe: 'Hoàn tiền đã quá hạn, chuyển Admin',
+    noiDung: `Khoản hoàn ${dinhDangTien(hoanTien.soTien)} cho đơn ${ben.maDon} (${ben.tenCoSo}) đã quá hạn và được chuyển cho Admin. `
+      + 'Bạn vẫn có thể chuyển khoản và tải ảnh chứng từ ngay để hoàn tất.',
     loaiThamChieu: 'payment', maThamChieu: hoanTien.maThanhToan, khoa: `refund_escalated_chu_san:${maHoanTien}`,
   });
   return true;
@@ -362,16 +412,13 @@ async function leoThang(ketNoi, maHoanTien) {
 
 // G9.C5: nhắc chủ sân hoàn tiền theo MỐC (loại thông báo `refund_expiring`).
 //   - Hạn ngắn (tổng hạn ≤ refund_deadline_minutes_owner_cancel, vd 30'): refund_reminder_steps_short (20/10/5).
-//   - Hạn dài (G17: 48 giờ khách tự hủy, 24 giờ hệ thống tự hủy, hoặc hạn đặt lại sau khi Admin chấp nhận khiếu nại): refund_reminder_steps_long (mặc định 2880/1440/720/360/60/30/10).
-//   Mốc lớn hơn HOẶC BẰNG tổng hạn bị bỏ. Mỗi lượt chọn mốc nhỏ nhất s thoả conPhut <= s (KHÔNG dồn: khoản còn 20' chỉ nhận mốc 30',
-//   không gửi bù 48h/24h/12h/6h/60'); chống trùng KhoaChongTrung 'refund_expiring:<maHoanTien>:<s>' (job chạy lại/restart server không gửi lại;
-//   Admin đặt lại hạn thì complaintService gọi giaiPhongKhoaNhac để nhắc lại từ đầu). Chỉ khoản `processing`/`not_received`.
-//   G17.F3: nội dung nêu số tiền, mã đơn, thời gian còn lại; mốc ≤ 60' = mức khẩn (tiêu đề "Sắp hết hạn hoàn tiền cho khách").
-//   Trả số thông báo THỰC SỰ đã gửi (khoản đã nhắc mốc này rồi không tính).
+//   - Hạn dài (vd 48 giờ, hoặc 24 giờ của đơn tự hủy quá hạn duyệt, hoặc hạn đặt lại sau khi Admin chấp nhận khiếu nại): refund_reminder_steps_long (1440/360/60).
+//   Mốc lớn hơn tổng hạn bị bỏ. Mỗi lượt chọn mốc nhỏ nhất s thoả conPhut <= s; chống trùng KhoaChongTrung
+//   'refund_expiring:<maHoanTien>:<s>'. Trả số thông báo đã gửi.
 async function nhacTheoMoc(ketNoi) {
   const hanNganToiDa = await layCauHinhSo(ketNoi, 'refund_deadline_minutes_owner_cancel', HAN_CHU_SAN_HUY_MAC_DINH_PHUT);
   const mocNgan = await layCauHinhDanhSach(ketNoi, 'refund_reminder_steps_short', [20, 10, 5]);
-  const mocDai = await layCauHinhDanhSach(ketNoi, 'refund_reminder_steps_long', [2880, 1440, 720, 360, 60, 30, 10]);
+  const mocDai = await layCauHinhDanhSach(ketNoi, 'refund_reminder_steps_long', [1440, 360, 60]);
   const mocLonNhat = Math.max(mocNgan[0], mocDai[0]);
   const [cacKhoan] = await ketNoi.query(
     `SELECT MaHoanTien AS ma,
@@ -380,7 +427,7 @@ async function nhacTheoMoc(ketNoi) {
      FROM HoanTien
      WHERE TrangThai IN ('processing','not_received') AND HanHoan IS NOT NULL
        AND HanHoan > NOW() AND HanHoan <= NOW() + INTERVAL ? MINUTE
-     ORDER BY HanHoan, MaHoanTien LIMIT 200`, [mocLonNhat]); // hạn gần nhất trước để khoản sắp hết hạn không bị đẩy ra ngoài giới hạn 200
+     ORDER BY MaHoanTien LIMIT 200`, [mocLonNhat]);
   let soNhac = 0;
   for (const khoan of cacKhoan) {
     const tongHan = Number(khoan.tongHanPhut);
@@ -389,16 +436,13 @@ async function nhacTheoMoc(ketNoi) {
     const hoanTien = await layTheoMa(ketNoi, khoan.ma, true);
     if (!hoanTien || !['processing', 'not_received'].includes(hoanTien.trangThai)) continue;
     const ben = await layBenLienQuan(ketNoi, khoan.ma);
-    const khan = moc <= MOC_KHAN_PHUT;
-    const conLai = dinhDangConLai(khoan.conPhut);
-    const daGui = await guiThongBao(ketNoi, {
-      maNguoiDung: ben.maChuSan, loai: 'refund_expiring',
-      tieuDe: khan ? 'Sắp hết hạn hoàn tiền cho khách' : 'Nhắc hoàn tiền cho khách',
-      noiDung: `${khan ? 'Sắp hết hạn: đơn' : 'Đơn'} ${ben.maDon} (${ben.tenCoSo}) cần hoàn ${dinhDangTien(hoanTien.soTien)} cho khách, còn ${conLai}. `
-        + 'Vui lòng chuyển khoản và tải ảnh chứng từ trong mục Hoàn tiền, quá hạn khoản này sẽ chuyển cho Admin xử lý.',
+    await guiThongBao(ketNoi, {
+      maNguoiDung: ben.maChuSan, loai: 'refund_expiring', tieuDe: 'Sắp hết hạn hoàn tiền cho khách',
+      noiDung: `Bạn còn khoảng ${dinhDangThoiGianPhut(khoan.conPhut)} để hoàn ${dinhDangTien(hoanTien.soTien)} cho đơn ${ben.maDon} `
+        + `(${ben.tenCoSo}). Vui lòng chuyển khoản và tải ảnh chứng từ, quá hạn khoản này sẽ chuyển cho Admin xử lý.`,
       loaiThamChieu: 'payment', maThamChieu: hoanTien.maThanhToan, khoa: `refund_expiring:${khoan.ma}:${moc}`,
     });
-    if (daGui) soNhac += 1;
+    soNhac += 1;
   }
   return soNhac;
 }
@@ -422,6 +466,6 @@ async function chayJobHanHoan(ketNoi) {
 module.exports = {
   LOAI, TRANG_THAI_CHO_HOAN,
   taoYeuCauHoan, dongBoHoanTienQuaHan, capNhatTaiKhoanNhan, kiemTraAnhChungTu,
-  danhDauDaHoan, chuSanTuChoiHoan, chotKhongHoanKhiThuHoiPhat, leoThang, nhacTheoMoc, chayJobHanHoan,
-  layYeuCauDangMo, layTheoMa, dongBoThanhToan, layHanHoanPhut, dinhDangThoiGianPhut, dinhDangConLai,
+  danhDauDaHoan, khachXacNhan, khachBaoChuaNhan, chuSanTuChoiHoan, chotKhongHoanKhiThuHoiPhat, leoThang, nhacTheoMoc, chayJobHanHoan,
+  layYeuCauDangMo, layTheoMa, dongBoThanhToan, layHanHoanPhut, layHanHoanPhutChoKhach, dinhDangThoiGianPhut,
 };

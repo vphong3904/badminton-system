@@ -131,14 +131,6 @@ module.exports = {
     '/api/suc-khoe/co-so-du-lieu': {
       get: endpoint('Kiểm tra kết nối db_sancaulong', 'Sức khỏe'),
     },
-    '/api/khach/chat': {
-      get: endpoint('Danh sách phòng chat của tôi; mỗi phòng có soTinChuaDoc (số thật, app tự hiển thị 99+)', 'Cộng đồng · Chat', { auth: true }),
-    },
-    '/api/khach/chat/{maPhong}/da-doc': {
-      post: endpoint('Đánh dấu đã đọc phòng chat đến maTin (bỏ trống = tin mới nhất); không bao giờ lùi. Trả {maPhong, maTinDaDoc, soTinChuaDoc}; phát chat:da-doc tới các thiết bị khác của người dùng', 'Cộng đồng · Chat', {
-        auth: true, params: [thamSoDuongDan('maPhong')], body: 'DanhDauDaDoc',
-      }),
-    },
     '/api/khach/chat/{maPhong}/tin-nhan': {
       get: endpoint('Lấy lịch sử chat (tối đa 50 tin; dùng truocMaTin hoặc sauMaTin)', 'Cộng đồng · Chat', {
         auth: true, params: [thamSoDuongDan('maPhong')],
@@ -203,8 +195,8 @@ module.exports = {
       get: endpoint('Tìm cơ sở/sân (mọi tiêu chí tuỳ chọn, kết hợp AND; có lọc giá thì xếp giá rẻ→đắt trước; sau đó gần→xa nếu có GPS, không thì sao cao→thấp)', 'Khách hàng', {
         query: [
           thamSoTruyVan('ngay', 'Ngày chơi YYYY-MM-DD (đi chung với gioBatDau, gioKetThuc)'),
-          thamSoTruyVan('gioBatDau', 'Giờ bắt đầu HH:MM, phút bất kỳ 00–59 (đi chung với ngay, gioKetThuc); BE làm tròn xuống mốc 30 phút'),
-          thamSoTruyVan('gioKetThuc', 'Giờ kết thúc HH:MM, phút bất kỳ 00–59 (đi chung với ngay, gioBatDau); BE làm tròn lên mốc 30 phút'),
+          thamSoTruyVan('gioBatDau', 'Giờ bắt đầu HH:MM (đi chung với ngay, gioKetThuc)'),
+          thamSoTruyVan('gioKetThuc', 'Giờ kết thúc HH:MM (đi chung với ngay, gioBatDau)'),
           thamSoTruyVan('tinhThanh', 'Tỉnh hoặc thành phố'),
           thamSoTruyVan('quanHuyen', 'Quận hoặc huyện (cần kèm tinhThanh)'),
           thamSoTruyVan('giaToiThieu', 'Giá/giờ tối thiểu, VNĐ (đi chung với giaToiDa)'),
@@ -218,7 +210,7 @@ module.exports = {
       get: endpoint('Danh sách tất cả cơ sở đang hoạt động (cho trang chủ)', 'Khách hàng'),
     },
     '/api/khach/co-so/{maCoSo}': {
-      get: endpoint('Xem chi tiết cơ sở (có `soPhutDatToiThieu` và `soPhutTreToiDa` để hiển thị trước khi đặt; G17 YC-3: thêm `soDienThoaiPhu` = SĐT phụ của chủ sân, null nếu không có hoặc trùng `soDienThoai`)', 'Khách hàng', { params: maCoSo }),
+      get: endpoint('Xem chi tiết cơ sở (có `soPhutDatToiThieu` và `soPhutTreToiDa` để hiển thị trước khi đặt)', 'Khách hàng', { params: maCoSo }),
     },
     '/api/khach/co-so/{maCoSo}/lich-ngay': {
       get: endpoint('Xem lịch các sân của cơ sở trong một ngày (khung đã đặt/bị khóa, bảng giá, `soPhutDatToiThieu`, `soPhutTreToiDa`); sân đã đóng hiện kèm `tamDong:true` và `cacKhungBan:[]` (G9.B2)', 'Khách hàng', {
@@ -253,8 +245,8 @@ module.exports = {
       post: endpoint('Đặt sân một lần (429 ABUSE_HOLD_BLOCKED nếu bị chặn do giữ sân ảo)', 'Khách hàng', { auth: true, body: 'DatSan' }),
       get: endpoint('Xem lịch sử đặt sân. G11.D: query `loc` = tat_ca (mặc định) | sap_dien_ra | cho_thanh_toan | cho_duyet | da_xac_nhan | da_hoan_thanh | cho_hoan_tien | da_huy (loc lạ → 400); '
         + 'BE lọc + sắp xếp (tat_ca/cho_*/da_xac_nhan/da_huy: ngayTao giảm dần; sap_dien_ra: giờ chơi tăng dần; da_hoan_thanh: giờ chơi giảm dần), FE không sắp lại; mỗi dòng có ngayTao, ngayHuy, nguoiHuy (customer|owner|system|admin|null), lyDoHuy. G9 thêm: maSanCu, tenSanCu, ngayChuyenSan, daChuyenSan, coTheTuChoiChuyenSan (nút "Từ chối chuyển sân" ở thẻ đơn; BE tính, 409 vẫn có thể xảy ra khi dữ liệu đổi); '
-        + 'loaiHoanTien (cancel|owner_cancel|closure|incident|overpay|late_proof|null), hanHoanPhut (số phút của hạn hoàn, lấy từ chính khoản hoàn = HanHoan − NgayTao: khách tự hủy/overpay 2880 (48 giờ), hệ thống tự hủy do quá hạn duyệt 1440 (24 giờ), chủ sân hủy/closure/incident 30; G17 YC-1; '
-        + 'đã được Admin chấp nhận khiếu nại hoàn tiền thì refund_grace_hours×60; null khi không có khoản hoàn hoặc late_proof) và hanHoanChu ("48 giờ"/"24 giờ"/"30 phút"; khoản cũ 4320 hiện "72 giờ"); '
+        + 'loaiHoanTien (cancel|owner_cancel|closure|incident|overpay|late_proof|null), hanHoanPhut (số phút của hạn hoàn: cancel/overpay 2880, đơn tự hủy quá hạn duyệt (owner_cancel) 1440, owner_cancel/closure/incident 30, '
+        + 'đã được Admin chấp nhận khiếu nại hoàn tiền thì refund_grace_hours×60; null khi không có khoản hoàn hoặc late_proof) và hanHoanChu ("2 ngày"/"1 ngày"/"30 phút"); '
         + 'datGap (bool) + soPhutXacNhan (15|30; null khi đơn không còn chờ trả/chờ duyệt)', 'Khách hàng', {
         auth: true,
         query: [thamSoTruyVan('loc', 'tat_ca|sap_dien_ra|cho_thanh_toan|cho_duyet|da_xac_nhan|da_hoan_thanh|cho_hoan_tien|da_huy (mặc định tat_ca)')],
@@ -273,7 +265,7 @@ module.exports = {
         + 'các mục liền kề cùng sân được gộp thành cụm, mỗi cụm là 1 đơn con (cùng maNhomDat, cùng hetHanGiuCho). '
         + '400 cụm ngắn hơn tối thiểu (chiTiet.cacCumNgan[]: maSan/ngay/gioBatDau/gioKetThuc/soPhut/soPhutToiThieu); '
         + '409 CONFLICT kèm chiTiet.cacCumTrung (đủ mọi cụm trùng, lyDo booked|locked) và không giữ cụm nào; '
-        + '429 ABUSE_HOLD_BLOCKED khi khách hủy/để hết hạn ≥ abuse_threshold đợt trong abuse_window_minutes (chiTiet: soLan/nguong/phutCuaSo/chanDen)',
+        + '429 ABUSE_HOLD_BLOCKED khi khách hủy/để hết hạn ≥ abuse_threshold đợt trong abuse_window_hours (chiTiet: soLan/nguong/gioCuaSo/chanDen)',
         'Khách hàng',
         { auth: true, body: 'DatNhieuSan', responses: { 404: response.Loi, 409: response.Loi, 429: response.Loi, 503: response.Loi } }),
     },
@@ -293,7 +285,7 @@ module.exports = {
     },
     '/api/khach/dat-san/{maDatSan}/huy': {
       post: endpoint(
-        'Hủy đơn đặt sân (đơn thuộc nhóm nhiều sân/khung giờ: hủy TẤT CẢ đơn con của nhóm). Đơn đã thanh toán hoàn theo chính sách: còn ≥24h hoàn 100%, 12–24h hoàn 50%, '
+        'Hủy đơn đặt sân (đơn thuộc nhóm nhiều sân/khung giờ: hủy TẤT CẢ đơn con của nhóm). Đơn đã thanh toán hoàn theo chính sách: còn trên 24h hoàn 100%, 12–24h (gồm đúng 24h) hoàn 50%, '
         + 'dưới 12h không hoàn; có hoàn thì BẮT BUỘC body {taiKhoanHoan:{maNganHang, soTaiKhoan, chuTaiKhoan}} (thiếu → 400), tạo yêu cầu hoàn tiền cho chủ sân và gửi thông báo. '
         + 'G11.B2: đã gửi ảnh chờ chủ sân duyệt → 409 PAYMENT_CONFIRMING cùng thông điệp/chiTiet như huy-xem-truoc',
         'Khách hàng',
@@ -318,29 +310,23 @@ module.exports = {
       post: endpoint(
         'G3 – Khách quét QR check-in tại sân (mỗi đơn con check-in riêng). Body {maSan, token, phienBan} tách từ QR "bc1:<maSan>:<phienBan>:<token>", '
         + 'quetLuc/viDo/kinhDo tuỳ chọn. Backend kiểm theo thứ tự: token → phiên bản → chủ đơn → đúng sân → trạng thái → cửa sổ giờ (giờ MÁY CHỦ, '
-        + 'từ checkin_open_minutes trước giờ chơi ĐẾN HẾT giờ kết thúc — đến trễ vẫn quét được, G17) → chưa check-in. Chỉ đơn ĐÃ XÁC NHẬN (confirmed) mới quét được; '
-        + 'đơn chờ chủ sân duyệt → 409 BOOKING_NOT_PAID. Mã lỗi: QR_INVALID(400), QR_OUTDATED(400), NOT_BOOKING_OWNER(403), '
-        + 'WRONG_COURT(409), BOOKING_NOT_PAID(409), BOOKING_NOT_ELIGIBLE(409), OUT_OF_WINDOW(409, chiTiet.viTri = qua_som|qua_gio_choi), ALREADY_CHECKED_IN(409). '
-        + 'Thành công: đơn → checked_in; QR KHÔNG còn tự xác nhận đơn (daTuXacNhanDon luôn false; chỉ check-in thủ công của chủ sân vẫn tự xác nhận).',
+        + 'từ checkin_open_minutes trước giờ chơi đến hết SoPhutTreToiDa) → chưa check-in. Mã lỗi: QR_INVALID(400), QR_OUTDATED(400), NOT_BOOKING_OWNER(403), '
+        + 'WRONG_COURT(409), BOOKING_NOT_PAID(409), BOOKING_NOT_ELIGIBLE(409), OUT_OF_WINDOW(409, chiTiet.viTri = qua_som|qua_tre), ALREADY_CHECKED_IN(409). '
+        + 'Thành công: đơn → checked_in; đơn đang chờ chủ sân duyệt được tự xác nhận (nhật ký xac_nhan_qua_check_in), trả daTuXacNhanDon.',
         'Khách hàng',
         { auth: true, params: maDatSan, body: 'CheckInQr', responses: { 403: response.Loi, 409: response.Loi } }),
     },
     '/api/khach/dat-san/{maDatSan}/khieu-nai': {
       post: endpoint(
-        'Form khiếu nại DUY NHẤT của khách (trả 201). Khách chọn `phanLoai` (G17.E — 6 lý do): cham_duyet (Chủ sân chậm duyệt) / tu_choi_thanh_toan (Đã thanh toán nhưng bị từ chối) / khac (Lý do khác) → khiếu nại chủ sân (loại service, mỗi đơn 1 lần); tu_choi_hoan_tien (Chủ sân từ chối hoàn tiền) / da_hoan_chua_nhan (Chưa nhận được tiền hoàn: chủ sân báo đã hoàn, có ảnh chứng từ, nhưng khách chưa nhận — khiếu nại ngay, không chờ hạn) / chua_hoan_tien (Chủ sân chậm hoàn tiền: khoản hoàn quá hạn) → khiếu nại khoản hoàn của đơn (loại refund, mỗi đơn 1 lần). CHỈ khiếu nại được khi đơn đã thanh toán (ThanhToan confirming/success/failed/overdue/…) hoặc đã bị hệ thống tự hủy do quá hạn duyệt; đơn mới giữ chỗ chưa thanh toán → 400 (app không hiện nút, cờ `coTheKhieuNai`=false). `khac` nhận các đơn đó (trừ Admin từ chối thanh toán). Quy tắc cũ của khiếu nại chủ sân: G11.J6 + G11.K1 chỉ nhận 2 loại đơn: (a) đơn "Đã tự động hủy" do chủ sân không duyệt kịp hạn (`[Chậm duyệt]`); (b) đơn bị CHỦ SÂN từ chối thanh toán (`[Từ chối thanh toán]`; Admin chấp nhận = đánh gậy + buộc hoàn 100%, GiaiDoan=after_cancel). Đơn Admin từ chối thay chủ sân (NguoiHuy=admin) → 400; đơn còn chờ duyệt/đã duyệt/loại khác → 400; đã khiếu nại → 409',
+        'Khách khiếu nại chủ sân (loại service, mỗi đơn 1 lần, trả 201). G11.J6 + G11.K1 chỉ nhận 2 loại đơn: (a) đơn "Đã tự động hủy" do chủ sân không duyệt kịp hạn (`[Chậm duyệt]`); (b) đơn bị CHỦ SÂN từ chối thanh toán (`[Từ chối thanh toán]`; Admin chấp nhận = đánh gậy + buộc hoàn 100%, GiaiDoan=after_cancel). Đơn Admin từ chối thay chủ sân (NguoiHuy=admin) → 400; đơn còn chờ duyệt/đã duyệt/loại khác → 400; đã khiếu nại → 409',
         'Khách hàng',
         { auth: true, params: maDatSan, body: 'KhieuNaiMoi', responses: { 404: response.Loi, 409: response.Loi } }),
     },
     '/api/khach/hoan-tien/{maHoanTien}/khieu-nai': {
       post: endpoint(
-        'Khách báo CHƯA NHẬN ĐƯỢC TIỀN HOÀN (khiếu nại gửi chủ sân + Admin). Chỉ khi khoản hoàn đã quá hạn thật `HoanTien.HanHoan` (G9.C8/G17: khách tự hủy 48 giờ; hệ thống tự hủy quá hạn duyệt 24 giờ; chủ sân huỷ/đóng sân/sự cố 30 phút) mà chủ sân chưa chuyển hoàn. '
+        'Khách báo CHƯA NHẬN ĐƯỢC TIỀN HOÀN (khiếu nại gửi chủ sân + Admin). Chỉ khi khoản hoàn đã quá hạn thật `HoanTien.HanHoan` (G9.C8: huỷ bởi khách 2 ngày (48 giờ); tự hủy quá hạn duyệt 24 giờ; chủ sân huỷ/đóng sân/sự cố 30 phút) mà chủ sân chưa chuyển hoàn. '
         + 'Body {lyDo 10–800}. Trả 201 {maKhieuNai, maKhieuNaiHienThi, trangThai}. 400 chưa quá HanHoan (hoặc khoản hoàn chưa có hạn); 409 đã khiếu nại / khoản hoàn đã chuyển',
         'Khách hàng', { auth: true, params: [thamSoDuongDan('maHoanTien')], responses: { 404: response.Loi, 409: response.Loi } }),
-    },
-    '/api/khach/bao-cao': {
-      post: endpoint('Khách báo cáo vi phạm bài tìm người hoặc đội nhóm (loaiDoiTuong = player_post | team); mỗi khách chỉ báo cáo một lần cho mỗi đối tượng; trả 201', 'Khách hàng', {
-        auth: true, body: 'BaoCaoCongDong', responses: { 404: response.Loi, 409: response.Loi },
-      }),
     },
     '/api/khach/khieu-nai': {
       get: endpoint('Danh sách khiếu nại của khách', 'Khách hàng', { auth: true }),
@@ -394,7 +380,14 @@ module.exports = {
         body: 'TaiKhoanHoanTien',
       }),
     },
-    // G17.E: ĐÃ BỎ POST /api/khach/hoan-tien/{maHoanTien}/da-nhan và /chua-nhan (404). Khách chưa nhận được tiền hoàn → khiếu nại, lý do da_hoan_chua_nhan.
+    '/api/khach/hoan-tien/{maHoanTien}/da-nhan': {
+      post: endpoint('G4 – Khách xác nhận ĐÃ NHẬN lại tiền hoàn (refunded → received, đóng khoản hoàn). maHoanTien lấy từ GET /khach/dat-san. 409 REFUND_NOT_SENT nếu chủ sân chưa chuyển',
+        'Khách hàng', { auth: true, params: [thamSoDuongDan('maHoanTien')], responses: { 404: response.Loi, 409: response.Loi } }),
+    },
+    '/api/khach/hoan-tien/{maHoanTien}/chua-nhan': {
+      post: endpoint('G4 – Khách báo CHƯA nhận được tiền hoàn (refunded → not_received; vẫn tính HanHoan cũ, chủ sân được báo để chuyển lại). Body tuỳ chọn {ghiChu}',
+        'Khách hàng', { auth: true, params: [thamSoDuongDan('maHoanTien')], responses: { 404: response.Loi, 409: response.Loi } }),
+    },
     '/api/thanh-toan/{maDatSan}/qr': {
       get: endpoint('Lấy QR và nội dung chuyển khoản', 'Thanh toán', { auth: true, params: maDatSan }),
     },
@@ -474,7 +467,7 @@ module.exports = {
     '/api/chu-san/co-so/{maCoSo}': {
       get: endpoint('Chi tiết 1 cơ sở của tôi', 'Chủ sân', { auth: true, params: maCoSo }),
       put: endpoint('Cập nhật 1 cơ sở', 'Chủ sân', { auth: true, params: maCoSo, body: 'CoSo' }),
-      delete: endpoint('Xoá cơ sở (phải đóng trước)', 'Chủ sân', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
+      delete: endpoint('Xoá cơ sở (phải đóng trước; 409 HAS_ACTIVE_BOOKINGS nếu còn khách/lịch cố định)', 'Chủ sân', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/chu-san/co-so/{maCoSo}/bang-gia': {
       get: endpoint('Xem bảng giá của 1 cơ sở (trang quản lý bảng giá: chọn cơ sở ở dropdown)', 'Chủ sân', { auth: true, params: maCoSo }),
@@ -502,7 +495,7 @@ module.exports = {
       post: endpoint('Tạo sân (luôn ở trạng thái chưa hoạt động `maintenance`; chủ sân phải bật bằng PATCH /san/{maSan}/mo)', 'Chủ sân', { auth: true, body: 'TaoSan' }),
     },
     '/api/chu-san/san/{maSan}': {
-      patch: endpoint('Cập nhật sân', 'Chủ sân', { auth: true, params: maSan, body: 'CapNhatSan', responses: { 409: response.Loi } }),
+      patch: endpoint('Cập nhật sân; chuyển sang maintenance bị chặn 409 HAS_ACTIVE_BOOKINGS nếu sân còn khách/lịch cố định', 'Chủ sân', { auth: true, params: maSan, body: 'CapNhatSan', responses: { 409: response.Loi } }),
       delete: endpoint('Xoá MỀM sân (G9.F3: DaXoa=1, vẫn giữ đơn/báo cáo cũ; sân đã từng có đơn xoá được; phải đóng trước; 409 HAS_ACTIVE_BOOKINGS nếu còn đơn hoặc lịch cố định; sân đã xoá → 404; tên sân được dùng lại)', 'Chủ sân', { auth: true, params: maSan, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/chu-san/khoa-san': {
@@ -626,7 +619,7 @@ module.exports = {
     },
     '/api/chu-san/khieu-nai/{maKhieuNai}/khang-nghi': {
       post: {
-        ...endpoint('Chủ sân kháng nghị 1 lần quyết định chấp nhận khiếu nại, trong appeal_hours (24h, G9.C) kể từ lúc Admin xử lý. Multipart — noiDung 10–3000 ký tự + anhBangChung (0–5 ảnh jpg/png/webp ≤5MB, KHÔNG bắt buộc); gậy → appealed, báo Admin. Trả {maKhangNghi, maKhieuNai, trangThai, bangChung[]}. Lỗi: 400 quá 5 ảnh hoặc APPEAL_EXPIRED, APPEAL_NOT_ALLOWED, APPEAL_ALREADY_SENT (409)', 'Chủ sân', {
+        ...endpoint('Chủ sân kháng nghị 1 lần quyết định chấp nhận khiếu nại, trong appeal_hours (24h, G9.C) kể từ lúc Admin xử lý. G9.C9: multipart — noiDung 10–1000 ký tự + anhBangChung (1–3 ảnh jpg/png/webp ≤5MB, bắt buộc ≥1); gậy → appealed, báo Admin. Trả {maKhangNghi, maKhieuNai, trangThai, bangChung[]}. Lỗi: 400 thiếu/quá số ảnh hoặc APPEAL_EXPIRED, APPEAL_NOT_ALLOWED, APPEAL_ALREADY_SENT (409)', 'Chủ sân', {
           auth: true, params: [thamSoDuongDan('maKhieuNai')], responses: { 404: response.Loi, 409: response.Loi },
         }),
         requestBody: {
@@ -687,17 +680,13 @@ module.exports = {
         query: [thamSoTruyVan('trangThai', 'processing (chờ hoàn, gồm not_received/escalated; mặc định) | refunded (đã hoàn, gồm received). Mỗi dòng có maHoanTien, trangThaiHoanTien chi tiết, hanHoan, quaHan, anhChungTuUrl')],
       }),
     },
-    '/api/chu-san/hoan-tien/{maHoanTien}/anh-qr.png': {
-      get: endpoint('Tải ảnh PNG mã QR chuyển khoản hoàn tiền (trả thẳng image/png, không bọc envelope). Dựng từ chuỗi VietQR tại backend; 404 khi khoản hoàn không thuộc cơ sở của mình hoặc khách chưa nhập tài khoản nhận hoàn',
-        'Chủ sân', { auth: true, params: [thamSoDuongDan('maHoanTien')], responses: { 404: response.Loi } }),
-    },
     '/api/chu-san/hoan-tien/{maHoanTien}/tu-choi': {
       post: endpoint('G11.J12 – Chủ sân TỪ CHỐI hoàn tiền cho đơn bị hệ thống tự hủy do quá hạn duyệt (DatSan NguoiHuy=system, LyDoHuy="Qua han duyet"). Body {lyDo 10–500}. Khoản processing|waiting_info → declined (+ LyDoTuChoi, NgayTuChoi), ghi nhật ký tu_choi_hoan_tien, báo khách (refund_declined, kèm lý do; khách khiếu nại hoàn tiền được NGAY) và Admin. Trả {maHoanTien, trangThaiHoanTien:"declined", lyDoTuChoi}. 404 không thuộc cơ sở của mình; 409 REFUND_NOT_PENDING (đã chuyển/đã đóng) hoặc REFUND_DECLINE_NOT_ALLOWED (không phải đơn tự hủy quá hạn duyệt)',
         'Chủ sân', { auth: true, params: [thamSoDuongDan('maHoanTien')], body: 'TuChoiHoanTien', responses: { 404: response.Loi, 409: response.Loi } }),
     },
     '/api/chu-san/hoan-tien/{maThanhToan}/hoan-thanh': {
       post: {
-        ...endpoint('G4 – Chủ sân bấm đã hoàn: bắt buộc ẢNH chứng từ chuyển khoản (multipart field anhChungTu), không còn mã giao dịch. Khoản → refunded, khách được báo; nếu chưa nhận được tiền khách khiếu nại (lý do da_hoan_chua_nhan), không còn nút Đã nhận / Chưa nhận (G17.E)',
+        ...endpoint('G4 – Chủ sân bấm đã hoàn: bắt buộc ẢNH chứng từ chuyển khoản (multipart field anhChungTu), không còn mã giao dịch. Khoản → refunded, khách được báo để xác nhận Đã nhận / Chưa nhận',
           'Chủ sân', { auth: true, params: maThanhToan, responses: { 404: response.Loi, 409: response.Loi } }),
         requestBody: {
         required: true,
@@ -802,7 +791,7 @@ module.exports = {
       }),
     },
     '/api/quan-tri/san/{maSan}/dong': {
-      patch: endpoint('Đóng tạm sân (cùng điều kiện với chủ sân)', 'Quản trị', { auth: true, params: maSan, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
+      patch: endpoint('Đóng tạm sân (cùng điều kiện với chủ sân; 409 HAS_ACTIVE_BOOKINGS nếu còn khách/lịch cố định)', 'Quản trị', { auth: true, params: maSan, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/quan-tri/san/{maSan}/mo': {
       patch: endpoint('Mở lại sân (409 NO_PRICE_TABLE nếu cơ sở chưa có bảng giá)', 'Quản trị', { auth: true, params: maSan, responses: { 409: response.Loi } }),
@@ -811,13 +800,13 @@ module.exports = {
       delete: endpoint('Xoá MỀM sân (G9.F3: DaXoa=1, vẫn giữ đơn/báo cáo cũ; sân đã từng có đơn xoá được; phải đóng trước; 409 HAS_ACTIVE_BOOKINGS nếu còn đơn hoặc lịch cố định; sân đã xoá → 404; tên sân được dùng lại)', 'Quản trị', { auth: true, params: maSan, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/quan-tri/co-so/{maCoSo}/dong': {
-      patch: endpoint('Đóng tạm cơ sở ', 'Quản trị', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
+      patch: endpoint('Đóng tạm cơ sở (409 HAS_ACTIVE_BOOKINGS nếu còn khách/lịch cố định)', 'Quản trị', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/quan-tri/co-so/{maCoSo}/mo': {
       patch: endpoint('Mở lại cơ sở', 'Quản trị', { auth: true, params: maCoSo }),
     },
     '/api/quan-tri/co-so/{maCoSo}/khoa': {
-      patch: endpoint('Khóa cơ sở (độc lập với khóa tài khoản chủ sân).', 'Quản trị', {
+      patch: endpoint('Khóa cơ sở.', 'Quản trị', {
         auth: true, params: maCoSo, body: 'LyDoKhoaCoSo', responses: { 404: response.Loi, 409: response.Loi },
       }),
     },
@@ -827,7 +816,7 @@ module.exports = {
       }),
     },
     '/api/quan-tri/co-so/{maCoSo}': {
-      delete: endpoint('Xoá cơ sở (phải đóng trước)', 'Quản trị', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
+      delete: endpoint('Xoá cơ sở (phải đóng trước; 409 HAS_ACTIVE_BOOKINGS nếu còn khách/lịch cố định)', 'Quản trị', { auth: true, params: maCoSo, body: 'LyDoDongXoa', responses: { 409: response.Loi } }),
     },
     '/api/quan-tri/nguoi-dung': {
       get: endpoint('Admin liệt kê tài khoản khách hàng hoặc chủ sân (kèm lý do khóa, số đơn / số cơ sở)', 'Quản trị', {
@@ -843,7 +832,7 @@ module.exports = {
     },
     '/api/quan-tri/nguoi-dung/{maNguoiDung}/khoa': {
       patch: endpoint(
-        'Admin khóa tài khoản khách / chủ sân (bắt buộc lyDo 3–255 ký tự; khóa chủ sân sẽ khóa các cơ sở đang hoạt động). Khi đăng nhập, người dùng nhận thông báo kèm lý do này',
+        'Admin khóa tài khoản khách / chủ sân (bắt buộc lyDo 3–255 ký tự; khóa chủ sân sẽ khóa cơ sở đang hoạt động). Khi đăng nhập, người dùng nhận thông báo kèm lý do này',
         'Quản trị', {
           auth: true,
           params: maNguoiDung,
@@ -924,7 +913,7 @@ module.exports = {
       },
     },
     '/api/quan-tri/khieu-nai': {
-      get: endpoint('Admin đọc danh sách khiếu nại chủ sân (mặc định chờ xử lý, cũ nhất trước). Mỗi dòng có loai = service (chậm duyệt) | refund (chưa nhận tiền hoàn), maKhieuNaiHienThi (KNxxxxxx), chungTu[] (mọi ảnh chuyển khoản của đơn kèm kết quả duyệt/lý do), khoanHoan (ảnh chứng từ hoàn, người hoàn, tài khoản nhận; null nếu không gắn khoản hoàn)', 'Quản trị', {
+      get: endpoint('Admin đọc danh sách khiếu nại chủ sân (mặc định chờ xử lý, cũ nhất trước). Mỗi dòng có loai = service (chậm duyệt) | refund (chưa nhận tiền hoàn), maKhieuNaiHienThi (KNxxxxxx)', 'Quản trị', {
         auth: true,
         query: [
           thamSoTruyVan('trangThai', 'pending | upheld | rejected | all (mặc định pending)'),
@@ -1003,21 +992,18 @@ module.exports = {
       }),
     },
     // G8.3–G8.4: Cộng đồng — bài tìm người chơi và đội nhóm.
-    '/api/khach/tim-nguoi': { get: endpoint('Danh sách bài tìm người chơi phân trang; tìm chữ, lọc khu vực/trình độ/ngày; có tọa độ thì gần nhà trước, không thì mới đăng trước', 'Cộng đồng', { auth: true, query: [thamSoTruyVan('tuKhoa', 'Từ khóa trong tiêu đề/khu vực/cơ sở/sân, tối đa 150 ký tự'), thamSoTruyVan('gioiHan', 'Số bài mỗi trang, từ 1 đến 30'), thamSoTruyVan('batDau', 'Vị trí bắt đầu (lấy từ batDauTiep của trang trước)'), thamSoTruyVan('viDo', 'Vĩ độ người dùng để xếp gần nhà'), thamSoTruyVan('kinhDo', 'Kinh độ người dùng để xếp gần nhà'), thamSoTruyVan('tinhThanh', 'Lọc tỉnh/thành phố'), thamSoTruyVan('quanHuyen', 'Lọc quận/huyện (cần kèm tinhThanh)'), thamSoTruyVan('khungGio', 'Khung giờ chơi, nhiều giá trị cách nhau dấu phẩy: sang (<12h), chieu (12–17h), toi (từ 17h)'), thamSoTruyVan('tieuDe', 'Từ khóa trong tiêu đề (cũ, dùng tuKhoa)'), thamSoTruyVan('khuVuc', 'Lọc khu vực'), thamSoTruyVan('trinhDoTu', 'Mức trình độ đầu, 1–8'), thamSoTruyVan('trinhDoDen', 'Mức trình độ cuối, 1–8'), thamSoTruyVan('ngay', 'Ngày chơi YYYY-MM-DD')] }), post: endpoint('Tạo bài tìm người chơi (tạo phòng chat cùng transaction)', 'Cộng đồng', { auth: true }) },
-    '/api/khach/cong-dong/don-dat-san': { get: endpoint('Đơn đặt sân của tôi đủ điều kiện liên kết vào bài (đã duyệt, đã thanh toán, chưa qua giờ)', 'Cộng đồng', { auth: true }) },
-    '/api/khach/cong-dong/co-so': { get: endpoint('Tìm cơ sở hoạt động để gắn vào bài tìm người', 'Cộng đồng', { auth: true, query: [thamSoTruyVan('tuKhoa', 'Từ khóa tên/địa chỉ, tối đa 100 ký tự'), thamSoTruyVan('viDo', 'Vĩ độ để xếp gần trước'), thamSoTruyVan('kinhDo', 'Kinh độ để xếp gần trước'), thamSoTruyVan('gioiHan', 'Số cơ sở tối đa, từ 1 đến 50')] }) },
-    '/api/khach/cong-dong/co-so/{maCoSo}/san': { get: endpoint('Danh sách sân hoạt động của một cơ sở', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('maCoSo')], responses: { 404: response.Loi } }) },
+    '/api/khach/tim-nguoi': { get: endpoint('Danh sách bài tìm người chơi, tìm tiêu đề và lọc khu vực/khoảng trình độ/ngày; mới nhất trước', 'Cộng đồng', { auth: true, query: [thamSoTruyVan('tieuDe', 'Từ khóa trong tiêu đề, tối đa 150 ký tự'), thamSoTruyVan('khuVuc', 'Lọc khu vực'), thamSoTruyVan('trinhDoTu', 'Mức trình độ đầu, 1–8'), thamSoTruyVan('trinhDoDen', 'Mức trình độ cuối, 1–8'), thamSoTruyVan('ngay', 'Ngày chơi YYYY-MM-DD')] }), post: endpoint('Tạo bài tìm người chơi (tạo phòng chat cùng transaction)', 'Cộng đồng', { auth: true }) },
     '/api/khach/tim-nguoi/cua-toi': { get: endpoint('Danh sách bài do tôi tạo hoặc tham gia', 'Cộng đồng', { auth: true }) },
     '/api/khach/tim-nguoi/{id}': { get: endpoint('Chi tiết bài và thành viên active', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }), patch: endpoint('Chủ bài sửa thông tin, ngày giờ và số người', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
     '/api/khach/tim-nguoi/{id}/tham-gia': { post: endpoint('Đăng ký tham gia bài, tự chuyển full khi đủ chỗ', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')], responses: { 409: response.Loi } }) },
     '/api/khach/tim-nguoi/{id}/roi': { post: endpoint('Thành viên rời bài, giải phóng chỗ', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
     '/api/khach/tim-nguoi/{id}/dong-tuyen': { post: endpoint('Chủ bài đóng tuyển', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
     '/api/khach/tim-nguoi/{id}/mo-tuyen': { post: endpoint('Chủ bài mở lại tuyển khi còn chỗ và chưa qua ngày chơi', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
-    '/api/khach/tim-nguoi/{id}/huy': { post: endpoint('Chủ bài xóa/hủy bài (body lyDo = du_nguoi hoặc huy_bo) và chuyển phòng chat sang readonly', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
+    '/api/khach/tim-nguoi/{id}/huy': { post: endpoint('Chủ bài hủy bài và chuyển phòng chat sang readonly', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
     '/api/khach/tim-nguoi/{id}/thanh-vien/{maNguoiDung}': { delete: endpoint('Chủ bài xóa thành viên; người bị xóa không thể tham gia lại', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id'), thamSoDuongDan('maNguoiDung')] }) },
-    '/api/khach/doi-nhom': { get: endpoint('Danh sách đội nhóm công khai phân trang, tìm chữ, lọc khu vực/trình độ. KHÔNG cần đăng nhập (đăng nhập tùy chọn: có token hợp lệ thì mỗi nhóm kèm `trangThaiCuaToi`/`vaiTroCuaToi`, token sai/hết hạn coi như khách)', 'Cộng đồng', { auth: false, query: [thamSoTruyVan('tuKhoa', 'Từ khóa tên nhóm/khu vực'), thamSoTruyVan('gioiHan', 'Số nhóm mỗi trang, từ 1 đến 30'), thamSoTruyVan('batDau', 'Vị trí bắt đầu (lấy từ batDauTiep của trang trước)'), thamSoTruyVan('khuVuc', 'Lọc khu vực'), thamSoTruyVan('tinhThanh', 'Lọc tỉnh/thành phố (tìm chữ trong khu vực nhóm; nhóm mới lưu "quận, tỉnh", nhóm cũ gõ tay có thể không khớp)'), thamSoTruyVan('quanHuyen', 'Lọc quận/huyện (cần kèm tinhThanh)'), thamSoTruyVan('trinhDo', 'Mức trình độ 1–8')] }), post: endpoint('Tạo đội nhóm và phòng chat. Khu vực là dạng chọn: bắt buộc `tinhThanh`, `quanHuyen` (≤ 60 ký tự mỗi trường); BE lưu "<quanHuyen>, <tinhThanh>". Không còn nhận `khuVuc` chữ tự do (400 "Vui lòng chọn Tỉnh/Thành phố") (G17.D)', 'Cộng đồng', { auth: true }) },
+    '/api/khach/doi-nhom': { get: endpoint('Danh sách đội nhóm công khai, lọc khu vực/trình độ', 'Cộng đồng', { auth: true }), post: endpoint('Tạo đội nhóm và phòng chat', 'Cộng đồng', { auth: true }) },
     '/api/khach/doi-nhom/cua-toi': { get: endpoint('Danh sách nhóm tôi tạo hoặc tham gia', 'Cộng đồng', { auth: true }) },
-    '/api/khach/doi-nhom/{id}': { get: endpoint('Chi tiết nhóm và thành viên. KHÔNG cần đăng nhập (đăng nhập tùy chọn: có token thì kèm `trangThaiThanhVien` của tôi; `yeuCauChoDuyet` chỉ trả cho trưởng nhóm)', 'Cộng đồng', { auth: false, params: [thamSoDuongDan('id')] }), patch: endpoint('Trưởng nhóm cập nhật thông tin và giới hạn thành viên. Không gửi `tinhThanh`/`quanHuyen` thì giữ khu vực cũ; gửi thì ghép lại như khi tạo (G17.D)', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
+    '/api/khach/doi-nhom/{id}': { get: endpoint('Chi tiết nhóm, thành viên và yêu cầu chờ (trưởng nhóm)', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }), patch: endpoint('Trưởng nhóm cập nhật thông tin và giới hạn thành viên', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')] }) },
     '/api/khach/doi-nhom/{id}/tham-gia': { post: endpoint('Tham gia tự do hoặc gửi yêu cầu tham gia', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id')], responses: { 409: response.Loi } }) },
     '/api/khach/doi-nhom/{id}/yeu-cau/{maYeuCau}/duyet': { post: endpoint('Trưởng nhóm duyệt yêu cầu; kiểm tra lại chỗ trong transaction', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id'), thamSoDuongDan('maYeuCau')] }) },
     '/api/khach/doi-nhom/{id}/yeu-cau/{maYeuCau}/tu-choi': { post: endpoint('Trưởng nhóm từ chối yêu cầu', 'Cộng đồng', { auth: true, params: [thamSoDuongDan('id'), thamSoDuongDan('maYeuCau')] }) },
@@ -1037,10 +1023,6 @@ module.exports = {
       },
     },
     schemas: {
-      DanhDauDaDoc: {
-        type: 'object',
-        properties: { maTin: { type: 'integer', minimum: 1, description: 'Mã tin đã đọc đến; bỏ trống = tin mới nhất của phòng', example: 120 } },
-      },
       TinNhanCongDong: {
         type: 'object', required: ['noiDung'],
         properties: { noiDung: { type: 'string', minLength: 1, maxLength: 1000, example: 'Mọi người hẹn nhau lúc 19:00 nhé' } },
@@ -1165,15 +1147,9 @@ module.exports = {
       },
       KhieuNaiMoi: {
         type: 'object',
-        required: ['phanLoai'],
+        required: ['noiDung'],
         properties: {
-          phanLoai: {
-            type: 'string',
-            enum: ['cham_duyet', 'tu_choi_hoan_tien', 'da_hoan_chua_nhan', 'tu_choi_thanh_toan', 'chua_hoan_tien', 'khac'],
-            description: 'BẮT BUỘC — lý do khách chọn, cũng là phân loại khiếu nại: Chủ sân chậm duyệt (cham_duyet) / Chủ sân từ chối hoàn tiền (tu_choi_hoan_tien) / Chưa nhận được tiền hoàn (da_hoan_chua_nhan) / Đã thanh toán nhưng bị từ chối (tu_choi_thanh_toan) / Chủ sân chậm hoàn tiền (chua_hoan_tien) / Lý do khác (khac).',
-          },
-          moTa: { type: 'string', maxLength: 700, description: 'Mô tả thêm vài dòng (tùy chọn); BẮT BUỘC ≥ 5 ký tự khi phanLoai = khac (Lý do khác), thiếu → 400' },
-          noiDung: { type: 'string', minLength: 10, maxLength: 1000, description: 'Chỉ cho app cũ (chưa có phanLoai)' },
+          noiDung: { type: 'string', minLength: 10, maxLength: 1000 },
           giaiDoan: { type: 'string', enum: ['at_cancel', 'after_cancel'], description: 'at_cancel: bấm ngay sau khi hủy' },
         },
       },

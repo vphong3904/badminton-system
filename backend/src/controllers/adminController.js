@@ -35,12 +35,10 @@ exports.lietKeNhatKy = xuLy((yeuCau) => dichVu.lietKeNhatKy(yeuCau.query));
 
 // Quản lý tài khoản khách / chủ sân.
 exports.lietKeNguoiDung = xuLy((yeuCau) => dichVu.lietKeNguoiDung(yeuCau.query));
-exports.khoaTaiKhoan = xuLy((yeuCau) =>
-  dichVu.khoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung, yeuCau.body));
+exports.khoaTaiKhoan = xuLy(async (yeuCau) => { return dichVu.khoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung, yeuCau.body); });
 exports.moKhoaTaiKhoan = xuLy((yeuCau) =>
   dichVu.moKhoaTaiKhoan(layMaQuanTri(yeuCau), yeuCau.params.maNguoiDung));
-exports.khoaCoSo = xuLy((yeuCau) =>
-  dichVu.khoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo, yeuCau.body));
+exports.khoaCoSo = xuLy(async (yeuCau) => { return dichVu.khoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo, yeuCau.body); });
 exports.moKhoaCoSo = xuLy((yeuCau) =>
   dichVu.moKhoaCoSo(layMaQuanTri(yeuCau), yeuCau.params.maCoSo));
 exports.lietKeCoSo = xuLy((yeuCau) => dichVu.lietKeCoSo(yeuCau.query));
@@ -68,6 +66,7 @@ exports.xuLyKhieuNai = xuLyBatDongBo(async (yeuCau, phanHoi) => {
 exports.lietKeDanhGia = xuLy((yeuCau) => dichVuDanhGia.lietKeDanhGiaQuanTri(yeuCau.query));
 exports.anHienDanhGia = xuLy((yeuCau) =>
   dichVuDanhGia.anHienDanhGia(layMaQuanTri(yeuCau), yeuCau.params.maDanhGia, yeuCau.body));
+
 
 // G8.5b: quản trị báo cáo và nội dung cộng đồng (API dùng tạm trước màn ADM G8.13).
 exports.lietKeBaoCaoCongDong = xuLy((req) => dichVuCongDong.lietKeBaoCao(req.query));

@@ -5,12 +5,11 @@ const { phatChoNguoiDung, phatSauGiaoDich } = require('../realtime/phat');
 // Ghi thông báo cho một người dùng. Dùng chung `ketNoi` của giao dịch nghiệp vụ để thông báo
 // chỉ tồn tại khi nghiệp vụ thành công. Lỗi ghi thông báo KHÔNG được làm hỏng nghiệp vụ chính
 // (đặt sân, huỷ, hoàn tiền...) nên nuốt lỗi, chỉ log.
-// `khoa` (tuỳ chọn) chống gửi trùng nhờ UNIQUE KhoaChongTrung; bỏ trống nếu thông báo được lặp lại.
-// Trả true nếu GHI MỚI 1 thông báo, false nếu bị chống trùng/không có người nhận/lỗi (G17.F: job nhắc đếm đúng số thông báo thật sự gửi).
+// `khoa` (tuỳ chọn) chống gửi trùng nhờ UNIQUE KhoaChongTrung; bỏ trống nếu sự kiện được lặp lại.
 async function guiThongBao(ketNoi, {
   maNguoiDung, loai, tieuDe, noiDung, loaiThamChieu = null, maThamChieu = null, khoa = null,
 }) {
-  if (!maNguoiDung) return false;
+  if (!maNguoiDung) return;
   try {
     const [ketQua] = await ketNoi.query(
       `INSERT IGNORE INTO ThongBao
@@ -23,12 +22,10 @@ async function guiThongBao(ketNoi, {
         loaiThamChieu, maThamChieu: maThamChieu == null ? null : Number(maThamChieu) };
       // Nhiều nơi gọi trong transaction; trì hoãn ngắn để DB commit trước khi client tải REST.
       phatSauGiaoDich(() => phatChoNguoiDung(maNguoiDung, 'thong-bao:moi', payload));
-      return true;
     }
   } catch (loi) {
     console.error('[thong-bao] Không ghi được thông báo:', loi.message);
   }
-  return false;
 }
 
 // Thông báo cho mọi admin đang hoạt động (vd có khiếu nại mới).
