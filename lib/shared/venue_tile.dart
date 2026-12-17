@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import '../core/network/api_client.dart';
-import '../core/theme/app_theme.dart';
-import '../core/utils/formatters.dart';
-import '../features/favorites/favorites_store.dart';
-import '../models/court_model.dart';
-import 'venue_placeholder.dart';
+import 'package:badminton_app/core/network/api_client.dart';
+// TODO(nợ-kiến-trúc): widget shared gọi tĩnh ApiClient (hasToken/resolveFileUrl); nên truyền qua tham số hoặc service ở core/.
+import 'package:badminton_app/core/theme/app_theme.dart';
+import 'package:badminton_app/core/utils/formatters.dart';
+import 'package:badminton_app/shared/model/court_model.dart';
+import 'package:badminton_app/shared/venue_placeholder.dart';
 
 /// Thẻ sân dạng gọn (1 hàng, cao ~92dp) dùng ở màn Tìm kiếm.
 /// Ảnh nhỏ bên trái · tên/địa chỉ/giờ ở giữa · ♡ và giá bên phải.
@@ -12,7 +12,18 @@ class VenueTile extends StatelessWidget {
   final Court court;
   final VoidCallback onOpen;
 
-  const VenueTile({super.key, required this.court, required this.onOpen});
+  /// Trạng thái yêu thích và hành động thả/bỏ tim do màn gọi truyền vào
+  /// (widget dùng chung không biết gì về feature favorites).
+  final bool isFavorite;
+  final VoidCallback onToggleFavorite;
+
+  const VenueTile({
+    super.key,
+    required this.court,
+    required this.onOpen,
+    required this.onToggleFavorite,
+    this.isFavorite = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -110,27 +121,17 @@ class VenueTile extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  ListenableBuilder(
-                    listenable: FavoritesStore.instance,
-                    builder: (context, _) {
-                      final fav = FavoritesStore.instance.isFavorite(court.id);
-                      return InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => FavoritesStore.instance.toggle(
-                          court.id,
-                          (m) => ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(m))),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Icon(
-                            fav ? Icons.favorite : Icons.favorite_border,
-                            size: 20,
-                            color: fav ? AppTheme.danger : AppTheme.hintGrey,
-                          ),
-                        ),
-                      );
-                    },
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onToggleFavorite,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        isFavorite ? Icons.favorite : Icons.favorite_border,
+                        size: 20,
+                        color: isFavorite ? AppTheme.danger : AppTheme.hintGrey,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 14),
                   if (court.pricePerHour > 0)

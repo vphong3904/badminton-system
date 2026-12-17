@@ -2,10 +2,39 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 
-import '../config/app_config.dart';
+import 'package:badminton_app/core/config/app_config.dart';
+
+/// Loại lỗi kết nối (G11.I1, NGHIEP_VU_G11 §13). Lỗi nghiệp vụ 400/401/403/404/409/429 **không** thuộc nhóm này.
+enum NetworkErrorKind {
+  /// Request lỗi mạng **và** thiết bị không ra được internet.
+  offline,
+
+  /// Có internet nhưng timeout / không tới được máy chủ / 500, 502, 503, 504.
+  server,
+}
+
+/// Hai thông điệp lỗi kết nối chuẩn.
+class NetworkErrorMessages {
+  NetworkErrorMessages._();
+
+  static const String offlineTitle = 'Không có kết nối internet';
+  static const String offlineDescription =
+      'Vui lòng kiểm tra kết nối wifi hoặc dữ liệu di động và thử lại khi có kết nối internet';
+  static const String serverTitle = 'Không kết nối được với máy chủ';
+  static const String serverDescription =
+      'Hệ thống hiện không thể kết nối với máy chủ\n'
+      'Vui lòng thử lại sau hoặc liên hệ bộ phận hỗ trợ nếu gặp sự cố';
+
+  static String title(NetworkErrorKind kind) =>
+      kind == NetworkErrorKind.offline ? offlineTitle : serverTitle;
+
+  static String description(NetworkErrorKind kind) =>
+      kind == NetworkErrorKind.offline ? offlineDescription : serverDescription;
+}
 
 /// Lỗi trả về từ API (hoặc lỗi kết nối) với thông báo tiếng Việt hiển thị
 /// trực tiếp cho người dùng.
@@ -26,6 +55,10 @@ class ApiException implements Exception {
   /// Quá thời gian chờ phản hồi.
   final bool isTimeout;
 
+  /// Phân loại lỗi kết nối (G11.I1): `offline` / `server`; null nếu là lỗi nghiệp vụ.
+  /// Khi khác null, [message] chính là tiêu đề chuẩn của loại lỗi đó.
+  final NetworkErrorKind? networkKind;
+
   const ApiException(
     this.message, {
     this.code,
@@ -34,7 +67,19 @@ class ApiException implements Exception {
     this.data,
     this.isNetwork = false,
     this.isTimeout = false,
+    this.networkKind,
   });
+
+  /// Lỗi kết nối cần hiện thẻ thông báo + banner đỏ đáy (không phải lỗi nghiệp vụ).
+  bool get isConnectionError => networkKind != null;
+
+  /// Tiêu đề chuẩn của lỗi kết nối (null nếu là lỗi nghiệp vụ).
+  String? get networkTitle =>
+      networkKind == null ? null : NetworkErrorMessages.title(networkKind!);
+
+  /// Mô tả chuẩn của lỗi kết nối (null nếu là lỗi nghiệp vụ).
+  String? get networkDescription =>
+      networkKind == null ? null : NetworkErrorMessages.description(networkKind!);
 
   bool get isUnauthorized => statusCode == 401;
   bool get isForbidden => statusCode == 403;
@@ -103,8 +148,65 @@ class ApiClient {
     };
   }
 
-  static Future<dynamic> get(String path, {Map<String, String>? query}) {
-    return _send(http.Request('GET', _uri(path, query))..headers.addAll(_headers()));
+  static Future<dynamic> get(
+    String path, {
+    Map<String, String>? query,
+    bool authenticated = true,
+    Duration? timeout,
+  }) {
+    // API công khai phải bỏ qua JWT cũ/hết hạn còn lưu trong bộ nhớ.
+    // Nếu gửi JWT lỗi lên endpoint public, một số gateway/middleware có thể
+    // trả 401 và khiến app hiểu nhầm toàn bộ phiên đăng nhập đã hết hạn.
+    final request = http.Request('GET', _uri(path, query))
+      ..headers.addAll(_headers());
+    if (!authenticated) request.headers.remove('Authorization');
+    return _send(
+      request,
+      timeout: timeout ?? _timeout,
+      handleUnauthorized: authenticated,
+    );
+  }
+
+  /// Thời gian chờ ngắn khi làm mới mà đã có bản lưu (G11.I1, ~8 giây).
+  static const Duration cachedRefreshTimeout = Duration(seconds: 8);
+
+  /// Kiểm tra kết nối trước khi vào màn đặt (G11.I1/I5): `GET /gio-may-chu`, ~5 giây.
+  /// Lỗi kết nối thì ném [ApiException] có `networkKind`; thành công thì trả về bình thường.
+  static Future<void> ping() async {
+    await get(
+      '/gio-may-chu',
+      authenticated: false,
+      timeout: const Duration(seconds: 5),
+    );
+  }
+
+  /// Thiết bị có ra được internet không (phân giải tên miền công cộng, ~3 giây; Q11 đã chốt:
+  /// không thêm gói `connectivity_plus`). Trên web không kiểm được → coi như có mạng.
+  static Future<bool> hasInternet() async {
+    if (kIsWeb) return true;
+    try {
+      final result = await InternetAddress.lookup('google.com')
+          .timeout(const Duration(seconds: 3));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } on SocketException {
+      return false;
+    } on TimeoutException {
+      return false;
+    } catch (_) {
+      return true; // không xác định được thì đừng báo nhầm là mất mạng
+    }
+  }
+
+  /// Gán loại lỗi kết nối cho request không có phản hồi HTTP (mất mạng, timeout).
+  static Future<ApiException> _connectionError({required bool timeout}) async {
+    final online = await hasInternet();
+    final kind = online ? NetworkErrorKind.server : NetworkErrorKind.offline;
+    return ApiException(
+      NetworkErrorMessages.title(kind),
+      isNetwork: !timeout,
+      isTimeout: timeout,
+      networkKind: kind,
+    );
   }
 
   static Future<dynamic> post(String path, {Object? body}) {
@@ -164,11 +266,13 @@ class ApiClient {
     return _send(request, timeout: const Duration(seconds: 60));
   }
 
-  static Future<dynamic> delete(String path) {
-    return _send(http.Request('DELETE', _uri(path))..headers.addAll(_headers()));
+  static Future<dynamic> delete(String path, {Object? body}) {
+    final request = http.Request('DELETE', _uri(path))
+      ..headers.addAll(_headers(json: body != null));
+    if (body != null) request.body = jsonEncode(body);
+    return _send(request);
   }
 
-  /// PUT JSON (G4.7: cập nhật tài khoản nhận hoàn).
   static Future<dynamic> put(String path, {Object? body}) {
     final request = http.Request('PUT', _uri(path))
       ..headers.addAll(_headers(json: body != null));
@@ -186,32 +290,28 @@ class ApiClient {
   static Future<dynamic> _send(
     http.BaseRequest request, {
     Duration timeout = _timeout,
+    bool handleUnauthorized = true,
   }) async {
     try {
       final streamed = await request.send().timeout(timeout);
       final response = await http.Response.fromStream(streamed).timeout(timeout);
-      return _unwrap(response, request.url.path);
+      return _unwrap(response, request.url.path, handleUnauthorized: handleUnauthorized);
     } on ApiException {
       rethrow;
     } on TimeoutException {
-      throw const ApiException(
-        'Máy chủ phản hồi quá chậm. Vui lòng thử lại.',
-        isTimeout: true,
-      );
+      throw await _connectionError(timeout: true);
     } on SocketException {
-      throw const ApiException(
-        'Không kết nối được máy chủ. Kiểm tra mạng hoặc địa chỉ API.',
-        isNetwork: true,
-      );
+      throw await _connectionError(timeout: false);
     } on http.ClientException {
-      throw const ApiException(
-        'Không kết nối được máy chủ. Kiểm tra mạng hoặc địa chỉ API.',
-        isNetwork: true,
-      );
+      throw await _connectionError(timeout: false);
     }
   }
 
-  static dynamic _unwrap(http.Response response, String path) {
+  static dynamic _unwrap(
+    http.Response response,
+    String path, {
+    bool handleUnauthorized = true,
+  }) {
     dynamic decoded;
     try {
       decoded = jsonDecode(utf8.decode(response.bodyBytes));
@@ -247,12 +347,12 @@ class ApiClient {
     }
 
     String message;
-    if (status == 502 || status == 504 || (status == 503 && serverMessage == null)) {
-      // Proxy/hạ tầng trả về, không có JSON của backend.
-      message = 'Máy chủ đang bận hoặc bảo trì. Vui lòng thử lại sau ít phút.';
-    } else if (status == 500) {
-      message = 'Lỗi máy chủ. Vui lòng thử lại sau.';
-    } else if (status == 401 && !_isAuthPath(path)) {
+    NetworkErrorKind? kind;
+    if (status == 500 || status == 502 || status == 503 || status == 504) {
+      // Có phản hồi HTTP nên chắc chắn có internet → luôn là lỗi máy chủ (§13).
+      kind = NetworkErrorKind.server;
+      message = NetworkErrorMessages.serverTitle;
+    } else if (status == 401 && handleUnauthorized && !_isAuthPath(path)) {
       message = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
     } else if (status == 400 && details.isNotEmpty) {
       // BE trả lỗi theo trường (cùng câu chữ với validators.dart): hiện luôn lỗi cụ thể
@@ -262,12 +362,19 @@ class ApiClient {
       message = serverMessage ?? 'Có lỗi xảy ra (mã $status). Vui lòng thử lại.';
     }
 
-    if (status == 401 && !_isAuthPath(path)) {
+    if (status == 401 && handleUnauthorized && !_isAuthPath(path)) {
       // Token hết hạn hoặc không hợp lệ: bỏ token và báo cho ứng dụng.
       clearToken();
       onUnauthorized?.call();
     }
-    throw ApiException(message, code: code, statusCode: status, details: details, data: data);
+    throw ApiException(
+      message,
+      code: code,
+      statusCode: status,
+      details: details,
+      data: data,
+      networkKind: kind,
+    );
   }
 
   /// Các API đăng nhập/đăng ký: 401 ở đây là sai mật khẩu, không phải hết phiên.

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 // Thanh điều hướng dưới dành cho khách hàng.
-// Gồm 4 mục: Trang chủ, Tìm kiếm, Lịch đặt, Tài khoản.
+// Gồm 5 mục: Trang chủ, Tìm kiếm, Cộng đồng (giữa, G8 C3), Lịch đặt, Tài khoản.
 class AppBottomBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -24,6 +24,11 @@ class AppBottomBar extends StatelessWidget {
       bieuTuong: Icons.search,
       bieuTuongChon: Icons.search,
       ten: 'Tìm kiếm',
+    ),
+    _MucDieuHuong(
+      bieuTuong: Icons.groups_outlined,
+      bieuTuongChon: Icons.groups,
+      ten: 'Cộng đồng',
     ),
     _MucDieuHuong(
       bieuTuong: Icons.calendar_month_outlined,

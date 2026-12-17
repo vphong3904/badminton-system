@@ -73,6 +73,43 @@ class LocationService {
     }
   }
 
+  static UserLocation? _cache;
+  static DateTime? _cacheAt;
+  static bool _askedOnce = false;
+
+  /// Lấy vị trí nếu người dùng ĐÃ/CHO PHÉP bật vị trí, không ném lỗi (dùng để xếp bài gần nhà).
+  /// Chưa có quyền thì xin một lần mỗi lần mở app; bị từ chối/GPS tắt/timeout → trả null
+  /// (danh sách quay về xếp theo ngày đăng mới → cũ). Kết quả được nhớ 5 phút.
+  static Future<UserLocation?> tryGetLocation() async {
+    final at = _cacheAt;
+    if (_cache != null && at != null && DateTime.now().difference(at) < const Duration(minutes: 5)) {
+      return _cache;
+    }
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && !_askedOnce) {
+        _askedOnce = true;
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      _cache = UserLocation(position.latitude, position.longitude);
+      _cacheAt = DateTime.now();
+      return _cache;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> openAppSettings() => Geolocator.openAppSettings();
   static Future<void> openLocationSettings() => Geolocator.openLocationSettings();
 }

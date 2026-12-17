@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'app_message_box.dart';
+import 'package:badminton_app/shared/app_message_box.dart';
 
 /// Hộp thoại xác nhận dùng chung. Trả về true nếu người dùng chọn nút xác nhận.
 /// Giao diện do [showConfirmBox] (app_message_box.dart) vẽ; [danger] = true cho việc không hoàn tác được.

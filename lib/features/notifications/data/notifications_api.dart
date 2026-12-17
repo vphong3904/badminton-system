@@ -1,7 +1,7 @@
-import '../../../core/network/api_client.dart';
-import '../../../models/notification_model.dart';
+import 'package:badminton_app/core/network/api_client.dart';
+import 'package:badminton_app/features/notifications/model/notification_model.dart';
 
-/// Gọi API thông báo (`/thong-bao`, dùng chung cho mọi vai trò, cần đăng nhập).
+/// Gọi API thông báo (`/thong-bao`, dùng chung cho mọi vai trò, cần đăng nhập) — chỉ gọi mạng và parse JSON.
 class NotificationsApi {
   NotificationsApi._();
 

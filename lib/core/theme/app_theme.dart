@@ -33,6 +33,14 @@ class AppTheme {
 
   static ThemeData get light => ThemeData(
     useMaterial3: true,
+    // Mobile: vùng chạm tối thiểu 48dp, mật độ theo nền tảng, chuyển trang mượt như app native.
+    materialTapTargetSize: MaterialTapTargetSize.padded,
+    visualDensity: VisualDensity.standard,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: <TargetPlatform, PageTransitionsBuilder>{
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      },
+    ),
     colorScheme: ColorScheme.fromSeed(
       seedColor: primaryColor,
       primary: primaryColor,
@@ -48,6 +56,7 @@ class AppTheme {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        minimumSize: const Size(64, 48),
         backgroundColor: primaryColor,
         foregroundColor: Colors.white,
       ),

@@ -1,4 +1,4 @@
-package com.example.cau_long_app
+package com.example.badminton_app
 
 import io.flutter.embedding.android.FlutterActivity
 

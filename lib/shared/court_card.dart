@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import '../core/theme/app_theme.dart';
-import '../models/court_model.dart';
-import '../core/utils/formatters.dart';
+import 'package:badminton_app/core/theme/app_theme.dart';
+import 'package:badminton_app/shared/model/court_model.dart';
+import 'package:badminton_app/core/utils/formatters.dart';
 
 class CourtCard extends StatelessWidget {
   final Court court;

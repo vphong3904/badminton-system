@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../core/theme/app_theme.dart';
+import 'package:badminton_app/core/theme/app_theme.dart';
 
 class StatusBadge extends StatelessWidget {
   final String status;

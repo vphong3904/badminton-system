@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../core/theme/app_theme.dart';
-import '../core/utils/formatters.dart';
-import '../core/utils/map_launcher.dart';
-import 'round_icon_button.dart';
-import '../features/favorites/favorites_store.dart';
-import '../models/court_model.dart';
+import 'package:badminton_app/core/network/api_client.dart';
+// TODO(nợ-kiến-trúc): widget shared gọi tĩnh ApiClient (hasToken/resolveFileUrl); nên truyền qua tham số hoặc service ở core/.
+import 'package:badminton_app/core/theme/app_theme.dart';
+import 'package:badminton_app/core/utils/formatters.dart';
+import 'package:badminton_app/shared/map_launcher.dart';
+import 'package:badminton_app/shared/round_icon_button.dart';
+import 'package:badminton_app/shared/user_avatar.dart';
+import 'package:badminton_app/shared/model/court_model.dart';
 
 /// Thẻ thông tin sân.
 class VenueCard extends StatelessWidget {
@@ -15,10 +17,17 @@ class VenueCard extends StatelessWidget {
   /// false: ẩn huy hiệu đánh giá.
   final bool showRating;
 
+  /// Trạng thái yêu thích và hành động thả/bỏ tim do màn gọi truyền vào
+  /// (widget dùng chung không biết gì về feature favorites).
+  final bool isFavorite;
+  final VoidCallback onToggleFavorite;
+
   const VenueCard({
     super.key,
     required this.court,
     required this.onOpen,
+    required this.onToggleFavorite,
+    this.isFavorite = false,
     this.showRating = true,
   });
 
@@ -77,41 +86,74 @@ class VenueCard extends StatelessWidget {
   // BANNER SÂN
 
   Widget _buildBanner(BuildContext context) {
+    final cover = court.imageUrl;
+    final hasCover = cover != null && cover.isNotEmpty;
+    final gradient = Positioned.fill(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: _palette,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+      ),
+    );
+    final nameText = Text(
+      court.name.toUpperCase(),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        color: hasCover ? Colors.white : AppTheme.ink,
+        fontSize: 19,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+        shadows: hasCover
+            ? const [Shadow(color: Colors.black54, blurRadius: 6)]
+            : null,
+      ),
+    );
+
     return SizedBox(
-      height: 104,
+      height: 150,
       width: double.infinity,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: _palette,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+          gradient,
+
+          // Ảnh bìa cơ sở (lỗi tải / chưa có ảnh thì giữ nền gradient + tên).
+          if (hasCover)
+            Positioned.fill(
+              child: Image.network(
+                ApiClient.resolveFileUrl(cover),
+                fit: BoxFit.cover,
+                cacheWidth: 800, // giảm RAM/băng thông ảnh
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          // Lớp tối nhẹ để chữ và nút luôn đọc được trên ảnh.
+          if (hasCover)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.black.withValues(alpha: 0.10),
+                      Colors.black.withValues(alpha: 0.45),
+                    ],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
                 ),
               ),
             ),
-          ),
 
           // Tên sân.
           Positioned.fill(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 34, 20, 8),
-              child: Center(
-                child: Text(
-                  court.name.toUpperCase(),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.ink,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
+              child: Center(child: nameText),
             ),
           ),
 
@@ -125,30 +167,11 @@ class VenueCard extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ListenableBuilder(
-                  listenable: FavoritesStore.instance,
-                  builder: (context, _) {
-                    final isFavorite = FavoritesStore.instance.isFavorite(
-                      court.id,
-                    );
-
-                    return RoundIconButton(
-                      tooltip: isFavorite
-                          ? 'Bỏ yêu thích'
-                          : 'Thêm vào yêu thích',
-                      icon: isFavorite ? Icons.favorite : Icons.favorite_border,
-                      color: isFavorite
-                          ? AppTheme.danger
-                          : AppTheme.ink,
-                      onTap: () {
-                        FavoritesStore.instance.toggle(
-                          court.id,
-                          (message) => ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(message))),
-                        );
-                      },
-                    );
-                  },
+                RoundIconButton(
+                  tooltip: isFavorite ? 'Bỏ yêu thích' : 'Thêm vào yêu thích',
+                  icon: isFavorite ? Icons.favorite : Icons.favorite_border,
+                  color: isFavorite ? AppTheme.danger : AppTheme.ink,
+                  onTap: onToggleFavorite,
                 ),
                 const SizedBox(width: 8),
                 RoundIconButton(
@@ -165,6 +188,53 @@ class VenueCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // AVATAR CHỦ SÂN (thay vòng tròn chữ viết tắt ở phần thông tin)
+
+  Widget _buildInitialsAvatar() {
+    return CircleAvatar(
+      radius: 25,
+      backgroundColor: AppTheme.mintSoft,
+      child: Text(
+        court.initials,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: AppTheme.primaryColor,
+          fontWeight: FontWeight.w900,
+          fontSize: 15,
+        ),
+      ),
+    );
+  }
+
+  /// Có avatar chủ sân → hiện ảnh tròn; chưa có / ảnh mặc định / tải lỗi → chữ viết tắt như cũ.
+  Widget _buildOwnerAvatar() {
+    final avatar = court.ownerAvatarUrl;
+    if (!UserAvatar.hasPhoto(avatar)) return _buildInitialsAvatar();
+
+    return Tooltip(
+      message: (court.ownerName ?? '').isEmpty
+          ? 'Chủ sân'
+          : 'Chủ sân: ${court.ownerName}',
+      child: SizedBox(
+        width: 50,
+        height: 50,
+        child: ClipOval(
+          child: Image.network(
+            ApiClient.resolveFileUrl(avatar!),
+            width: 50,
+            height: 50,
+            fit: BoxFit.cover,
+            cacheWidth: 150,
+            errorBuilder: (_, _, _) => _buildInitialsAvatar(),
+            loadingBuilder: (_, child, progress) =>
+                progress == null ? child : _buildInitialsAvatar(),
+          ),
+        ),
       ),
     );
   }
@@ -235,20 +305,7 @@ class VenueCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          CircleAvatar(
-            radius: 25,
-            backgroundColor: AppTheme.mintSoft,
-            child: Text(
-              court.initials,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppTheme.primaryColor,
-                fontWeight: FontWeight.w900,
-                fontSize: 15,
-              ),
-            ),
-          ),
+          _buildOwnerAvatar(),
 
           const SizedBox(width: 10),
 

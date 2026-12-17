@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../models/auth_model.dart';
+import 'package:badminton_app/core/session/auth_session.dart';
 
 /// Lưu phiên đăng nhập trên máy (SharedPreferences) để thoát app mở lại
 /// vẫn còn đăng nhập. Token JWT hết hạn theo backend (mặc định 7 ngày); hết hạn
@@ -24,6 +24,7 @@ class SessionStorage {
           'email': session.email,
           'phone': session.phone,
           'avatarUrl': session.avatarUrl,
+          'gender': session.gender,
         }),
       );
     } catch (_) {
@@ -46,6 +47,7 @@ class SessionStorage {
         email: (map['email'] as String?) ?? '',
         phone: (map['phone'] as String?) ?? '',
         avatarUrl: map['avatarUrl'] as String?,
+        gender: map['gender'] as String?,
       );
     } catch (_) {
       return null;

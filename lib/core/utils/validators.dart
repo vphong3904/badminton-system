@@ -1,4 +1,4 @@
-import '../../features/auth/data/auth_api.dart';
+import 'package:badminton_app/core/utils/phone_utils.dart';
 
 /// Kiểm tra đầu vào dùng chung, theo docs/agent/05-validation.md.
 /// Mỗi hàm trả về thông báo lỗi (tiếng Việt) hoặc null nếu hợp lệ.
@@ -52,7 +52,7 @@ class Validators {
   static String? mobilePhone(String? value) {
     final text = (value ?? '').trim();
     if (text.isEmpty) return 'Vui lòng nhập số điện thoại.';
-    if (!AuthApi.isValidMobile(text)) {
+    if (!PhoneUtils.isValidMobile(text)) {
       return 'Số điện thoại di động gồm 10 số, đầu số 03, 05, 07, 08 hoặc 09.';
     }
     return null;
@@ -61,10 +61,16 @@ class Validators {
   static String? phone(String? value) {
     final text = (value ?? '').trim();
     if (text.isEmpty) return 'Vui lòng nhập số điện thoại.';
-    if (!AuthApi.isValidPhone(text)) {
+    if (!PhoneUtils.isValidPhone(text)) {
       return 'Số điện thoại không hợp lệ (di động 10 số hoặc số bàn 11 số, bắt đầu bằng 0).';
     }
     return null;
+  }
+
+  /// Giới tính khi đăng ký tài khoản: bắt buộc chọn 'male' hoặc 'female'.
+  static String? gender(String? value) {
+    if (value == 'male' || value == 'female') return null;
+    return 'Vui lòng chọn giới tính (Nam hoặc Nữ).';
   }
 
   /// Mật khẩu khi đăng ký / đổi mật khẩu (chặt hơn BE): 8–64 ký tự,

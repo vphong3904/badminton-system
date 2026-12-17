@@ -1,65 +1,93 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-// THEME
-
-import 'features/auth/data/auth_api.dart';
-import 'features/auth/screens/auth_flow.dart';
-import 'models/auth_model.dart';
-import 'core/theme/app_theme.dart';
-
-// MODELS
-
-import 'models/booking_model.dart';
-import 'models/court_model.dart';
-
-// HOME
-
-import 'core/network/api_client.dart';
-import 'core/config/app_config.dart';
-import 'core/router/app_events.dart';
-import 'features/home/data/venue_api.dart';
-import 'features/home/screens/home_screen.dart';
-
-// BOOKING
-
-import 'features/booking/data/booking_api.dart';
-import 'features/favorites/favorites_store.dart';
-import 'features/notifications/data/notification_store.dart';
-import 'features/notifications/screens/notifications_screen.dart';
-import 'features/booking/screens/booking_screen.dart';
-
-// SEARCH
-
-import 'features/search/screens/search_screen.dart';
-
-// HISTORY
-
-import 'features/history/screens/booking_history_screen.dart';
-
-// PROFILE
-
-import 'features/auth/screens/profile_screen.dart';
-
-// OWNER / ADMIN
-
-import 'features/owner/screens/role_dashboard_screen.dart';
-
-// COURT DETAIL
-
-import 'features/venue_detail/screens/venue_detail_screen.dart';
-
-// BOTTOM NAVIGATION
-
-import 'shared/app_bottom_bar.dart';
-
-// MAIN
+import 'package:badminton_app/app/app_session_controller.dart';
+import 'package:badminton_app/app/app_shell_viewmodel.dart';
+import 'package:badminton_app/app/booking_launcher.dart';
+import 'package:badminton_app/app/chat_navigator.dart';
+import 'package:badminton_app/app/in_app_banners.dart';
+import 'package:badminton_app/core/background/background_service.dart';
+import 'package:badminton_app/core/background/local_notifications.dart';
+import 'package:badminton_app/core/config/app_config.dart';
+import 'package:badminton_app/core/network/api_client.dart';
+import 'package:badminton_app/core/network/socket_service.dart';
+import 'package:badminton_app/core/router/app_navigation.dart';
+import 'package:badminton_app/core/router/notification_router.dart';
+import 'package:badminton_app/core/session/current_session.dart';
+import 'package:badminton_app/core/session/session_events.dart';
+import 'package:badminton_app/core/theme/app_theme.dart';
+import 'package:badminton_app/core/time/server_clock.dart';
+import 'package:badminton_app/features/auth/data/auth_repository.dart';
+import 'package:badminton_app/features/booking_history/data/booking_court_move_actions.dart';
+import 'package:badminton_app/features/booking_history/data/booking_history_repository.dart';
+import 'package:badminton_app/features/booking_history/view/screens/booking_history_screen.dart';
+import 'package:badminton_app/features/booking_history/view/widgets/refund_account_sheet.dart';
+import 'package:badminton_app/features/booking_history/viewmodel/booking_history_viewmodel.dart';
+import 'package:badminton_app/features/community/view/community_notification_handler.dart';
+import 'package:badminton_app/features/community/view/screens/community_screen.dart';
+import 'package:badminton_app/features/complaint/view/complaint_notification_handler.dart';
+import 'package:badminton_app/features/favorites/data/favorites_repository.dart';
+import 'package:badminton_app/features/favorites/view/screens/favorites_screen.dart';
+import 'package:badminton_app/features/favorites/viewmodel/favorites_viewmodel.dart';
+import 'package:badminton_app/features/notifications/data/notifications_repository.dart';
+import 'package:badminton_app/features/notifications/view/screens/notifications_screen.dart';
+import 'package:badminton_app/features/notifications/viewmodel/notifications_viewmodel.dart';
+import 'package:badminton_app/features/profile/view/screens/profile_screen.dart';
+import 'package:badminton_app/features/venue/data/venue_repository.dart';
+import 'package:badminton_app/features/venue/view/screens/home_screen.dart';
+import 'package:badminton_app/features/venue/view/screens/search_screen.dart';
+import 'package:badminton_app/features/venue/view/screens/venue_detail_screen.dart';
+import 'package:badminton_app/features/venue/viewmodel/home_viewmodel.dart';
+import 'package:badminton_app/shared/model/court_model.dart';
+import 'package:badminton_app/shared/app_bottom_bar.dart';
+import 'package:badminton_app/shared/app_snack.dart';
+import 'package:badminton_app/shared/court_move_actions.dart';
+import 'package:badminton_app/shared/login_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Giao diện mobile: dọc, thanh trạng thái/điều hướng trong suốt (nội dung vẽ tràn viền).
+  await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    systemNavigationBarColor: Colors.white,
+    systemNavigationBarIconBrightness: Brightness.dark,
+  ));
+
+  // Service chạy ngầm + thông báo hệ thống (Android).
+  BackgroundService.init();
+  await LocalNotifications.init();
+
   // Khôi phục token đã lưu: thoát app mở lại vẫn còn đăng nhập.
-  await AuthApi.restoreSession();
+  await const AuthRepository().restoreSession();
+  // Chưa đăng nhập: nạp sân yêu thích đã lưu trên máy (đăng nhập xong sẽ tự gộp vào tài khoản).
+  // Lắp phụ thuộc chéo feature ở đây (favorites không import auth/venue_detail).
+  FavoritesViewModel.setup(
+    FavoritesRepository(
+      currentUserId: () => CurrentSession.userId,
+      prefetchVenueDetail: VenueRepository.instance.prefetchFavorite,
+    ),
+  );
+  await FavoritesViewModel.instance.init();
+  // Lịch đặt: xóa đánh giá đi qua feature venue (booking_history không import venue).
+  BookingHistoryRepository.setup(
+    BookingHistoryRepository(deleteReview: VenueRepository.instance.deleteReview),
+  );
+  // Thông báo: số chưa đọc dùng chung + thao tác chuyển sân (notifications không import booking/booking_history).
+  NotificationsViewModel.setup(const NotificationsRepository());
+  CourtMoveActions.register(
+    BookingCourtMoveActions(
+      openRefundAccountForm: (context, {required bookingId, required refundAmount}) =>
+          showRefundAccountSheet(context, bookingId: bookingId, refundAmount: refundAmount),
+    ),
+  );
+  await ServerClock.sync();
 
   runApp(const BadmintonApp());
 }
@@ -75,13 +103,37 @@ class BadmintonApp extends StatelessWidget {
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
-      home: const AppShell(),
+      // Giữ cỡ chữ hệ thống nhưng chặn mức quá lớn làm vỡ bố cục; chạm ngoài ô nhập thì ẩn bàn phím.
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            textScaler: media.textScaler.clamp(
+              minScaleFactor: 0.9,
+              maxScaleFactor: 1.15,
+            ),
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
+      },
+      // G11.F8: route gốc đặt tên 'shell' để các màn đặt sân/thanh toán `popUntil` về đúng AppShell (không dựng lại, giữ cuộn).
+      initialRoute: 'shell',
+      onGenerateRoute: (settings) => MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'shell'),
+        builder: (_) => const AppShell(),
+      ),
     );
   }
 }
 
 // APP SHELL
-// QUẢN LÝ DỮ LIỆU VÀ ĐIỀU HƯỚNG TOÀN ỨNG DỤNG
+// Khung ứng dụng mỏng: lắp ViewModel + các bộ điều phối ở `app/`, dựng 5 tab.
+// Dữ liệu: tab + số đơn chờ → AppShellViewModel; cơ sở → HomeViewModel; lịch đặt → BookingHistoryViewModel;
+// hồ sơ → CurrentSession. Phiên/đặt sân/chat/banner → `app/`.
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -90,794 +142,246 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
-  // 1. VAI TRÒ NGƯỜI DÙNG
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  late final HomeViewModel _home = HomeViewModel();
+  late final BookingHistoryViewModel _history = BookingHistoryViewModel(courts: () => _home.allCourts);
+  late final AppShellViewModel _shell = AppShellViewModel(
+    pendingPaymentCount: () => _history.pendingPaymentCount,
+    source: _history,
+  );
 
-  String role = 'Khách hàng';
+  late final AppSessionController _session = AppSessionController(contextOf: _contextOrNull, history: _history);
+  late final ChatNavigator _chat = ChatNavigator(contextOf: _contextOrNull, ensureLoggedIn: _session.ensureLoggedIn);
+  late final BookingLauncher _booking = BookingLauncher(contextOf: _contextOrNull, session: _session, history: _history);
+  late final InAppBanners _banners = InAppBanners(
+    contextOf: _contextOrNull,
+    reloadBookings: () => _history.loadMyBookings(background: true),
+    openNotifications: openNotifications,
+    openChatRoom: _chat.openRoom,
+  );
 
-  bool get isCustomer => role == 'Khách hàng';
+  StreamSubscription<dynamic>? _chatNewSub;
+  void Function()? _removeSignedInListener;
 
-  // 2. TAB HIỆN TẠI
-
-  int tab = 0;
-
-  // Các tab khách hàng:
-  // 0: Trang chủ
-  // 1: Tìm kiếm
-  // 2: Lịch đặt
-  // 3: Tài khoản
-
-  // 3. DỮ LIỆU SÂN VÀ LỊCH ĐẶT
-
-  // Danh sách cơ sở tải từ backend (Court.id = maCoSo).
-  List<Court> courts = <Court>[];
-
-  bool loadingCourts = true;
-
-  String? courtsError;
-
-  late List<Booking> bookings;
-
-  // 4. TÀI KHOẢN ĐANG ĐĂNG NHẬP
-
-  String? loggedInEmail;
-
-  String? loggedInName;
-
-  String? loggedInPhone;
-
-  bool get isLoggedIn => loggedInEmail != null && loggedInEmail!.isNotEmpty;
-
-  // 5. KHỞI TẠO ỨNG DỤNG
+  BuildContext? _contextOrNull() => mounted ? context : null;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ServerClock.sync();
 
-    // Khởi tạo danh sách lịch đặt trống.
-    bookings = <Booking>[];
+    LoginGate.openLogin = () => _session.authenticate(false); // cổng "cần đăng nhập" dùng chung
+    ApiClient.onUnauthorized = _session.handleExpired; // 401 ở bất kỳ API nào: đăng xuất + mời đăng nhập lại
+    _removeSignedInListener = SessionEvents.addSignedInListener(_session.onSignedIn);
+    SocketService.instance.onAuthLost = _session.recheckSocket;
 
-    // Khi bấm tim lúc chưa đăng nhập thì mở màn đăng nhập.
-    FavoritesStore.instance.ensureLogin = () => authenticate(false);
+    AppNavigation.openBookingHistory.addListener(_onOpenBookingHistory);
+    AppNavigation.openNotifications.addListener(_onOpenNotificationsEvent);
 
-    // Token hết hạn (401) ở bất kỳ API nào: đăng xuất và mời đăng nhập lại.
-    ApiClient.onUnauthorized = _handleSessionExpired;
+    NotificationsViewModel.instance.onNewArrived = _banners.onNewNotification;
+    // Chạm thông báo → mở đúng đích; thứ tự = độ ưu tiên (khiếu nại → cộng đồng → đơn đặt → cơ sở).
+    NotificationRouter.setHandlers([
+      handleComplaintNotification,
+      handleCommunityNotification,
+      handleBookingNotification,
+      _openVenueFromNotification,
+    ]);
+    _chatNewSub = SocketService.instance.on('chat:co-tin-moi').listen(_banners.onNewChatMessage);
 
-    // Gửi ảnh chuyển khoản xong → chuyển sang tab Lịch đặt (đơn chờ chủ sân duyệt).
-    AppEvents.openBookingHistory.addListener(_onOpenBookingHistory);
+    // Realtime: mỗi ViewModel tự nghe phần của mình.
+    _history.onNotice = _showNotice;
+    _history.startRealtime();
+    _home.startRealtime();
+    FavoritesViewModel.instance.startRealtime();
 
-    // Có thông báo mới khi đang mở app: hiện banner và tải lại lịch đặt (trạng thái đơn có thể đã đổi).
-    NotificationStore.instance.onNewArrived = _onNewNotification;
+    _home.loadCourts(); // API công khai: khách chưa đăng nhập vẫn xem được
 
-    // Đã có phiên lưu trên máy (thoát app mở lại): vào thẳng trạng thái đã đăng nhập.
-    final saved = AuthApi.current;
-    if (saved != null) {
-      loggedInEmail = saved.email;
-      loggedInName = saved.fullName;
-      loggedInPhone = saved.phone;
-    }
-
-    // Tải danh sách cơ sở từ API.
-    loadCourts();
+    // Khôi phục phiên độc lập với việc tải sân: sân lỗi/chậm cũng không làm mất hồ sơ, thông báo, socket.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _session.afterRestoreSession(onLaunchedFromNotification: openNotifications);
+    });
   }
 
-  /// Sau khi khôi phục phiên: làm mới hồ sơ (token hết hạn → 401 → tự đăng xuất)
-  /// rồi tải lịch đặt, yêu thích, thông báo như lúc vừa đăng nhập.
-  Future<void> _afterRestoreSession() async {
-    if (!isLoggedIn || !ApiClient.hasToken) return;
-    await refreshProfile();
-    if (!mounted || !isLoggedIn) return;
-    loadMyBookings();
-    FavoritesStore.instance.load();
-    NotificationStore.instance.start();
-  }
-
-  void _onOpenBookingHistory() {
-    if (!mounted || !isLoggedIn) return;
-    setState(() => tab = 2);
-    loadMyBookings();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ServerClock.sync();
   }
 
   @override
   void dispose() {
-    AppEvents.openBookingHistory.removeListener(_onOpenBookingHistory);
-    if (ApiClient.onUnauthorized == _handleSessionExpired) {
-      ApiClient.onUnauthorized = null;
-    }
-    NotificationStore.instance.onNewArrived = null;
-    NotificationStore.instance.stop();
+    WidgetsBinding.instance.removeObserver(this);
+    _chatNewSub?.cancel();
+    FavoritesViewModel.instance.stopRealtime();
+    _home.dispose();
+    _history.dispose();
+    _shell.dispose();
+    AppNavigation.openBookingHistory.removeListener(_onOpenBookingHistory);
+    AppNavigation.openNotifications.removeListener(_onOpenNotificationsEvent);
+    _removeSignedInListener?.call();
+    if (ApiClient.onUnauthorized == _session.handleExpired) ApiClient.onUnauthorized = null;
+    LoginGate.openLogin = null;
+    NotificationsViewModel.instance.onNewArrived = null;
+    NotificationsViewModel.instance.stop();
+    NotificationRouter.clear();
+    SocketService.instance.onAuthLost = null;
+    SocketService.instance.disconnect();
     super.dispose();
   }
 
-  // THÔNG BÁO
+  // ĐIỀU HƯỚNG
 
-  void _onNewNotification(int count) {
-    if (!mounted) return;
-    loadMyBookings();
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Bạn có $count thông báo mới.'),
-          action: SnackBarAction(label: 'Xem', onPressed: openNotifications),
-        ),
-      );
+  void _onOpenNotificationsEvent() {
+    if (mounted) openNotifications();
   }
 
-  /// Mở màn Thông báo (yêu cầu đăng nhập). Chạm thông báo về đơn → chuyển sang tab Lịch đặt.
-  Future<void> openNotifications() async {
-    if (!isLoggedIn) {
-      final ok = await authenticate(false);
-      if (!ok || !mounted) return;
+  void _onOpenBookingHistory() {
+    if (!mounted || !_session.isLoggedIn) return;
+    _shell.setTab(AppShellViewModel.tabBookings);
+    _history.loadMyBookings();
+  }
+
+  void _showNotice(String message) {
+    final context = _contextOrNull();
+    if (context == null) return;
+    ScaffoldMessenger.of(context).showSingleSnackBar(SnackBar(duration: kBannerDuration, content: Text(message)));
+  }
+
+  /// Thông báo đánh giá (venue): mở chi tiết cơ sở, không có trong danh sách thì về trang chủ.
+  Future<bool> _openVenueFromNotification(BuildContext context, NotificationRoute route) async {
+    final maCoSo = route.refId;
+    if (route.refType != 'venue' || maCoSo == null) return false;
+    Navigator.pop(context);
+    final courts = _home.allCourts;
+    final index = courts.indexWhere((item) => item.apiId == maCoSo);
+    if (index >= 0) {
+      openCourt(courts[index]);
+    } else {
+      _shell.setTab(AppShellViewModel.tabHome);
     }
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => NotificationsScreen(
-          onOpenBooking: () {
-            setState(() => tab = 2);
-            loadMyBookings();
-          },
-          // Thông báo đánh giá (venue): mở chi tiết cơ sở, không có trong danh sách thì về trang chủ.
-          onOpenVenue: (maCoSo) {
-            final index = courts.indexWhere((item) => item.apiId == maCoSo);
-            if (index >= 0) {
-              openCourt(courts[index]);
-            } else {
-              setState(() => tab = 0);
-            }
-          },
-        ),
-      ),
-    );
-    NotificationStore.instance.refresh();
-  }
-
-  bool _sessionExpiring = false;
-  bool _restoreHandled = false;
-
-  /// Phiên đăng nhập hết hạn: xoá trạng thái người dùng và mở màn đăng nhập.
-  void _handleSessionExpired() {
-    if (_sessionExpiring || !isLoggedIn) return;
-    _sessionExpiring = true;
-    Future<void>.microtask(() async {
-      if (!mounted) {
-        _sessionExpiring = false;
-        return;
-      }
-      AuthApi.signOut();
-      FavoritesStore.instance.clear();
-      NotificationStore.instance.clear();
-      setState(() {
-        loggedInEmail = null;
-        loggedInName = null;
-        loggedInPhone = null;
-        bookings = <Booking>[];
-      });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'),
-          ),
-        );
-      _sessionExpiring = false;
-      await authenticate(false);
-    });
-  }
-
-  // TẢI DANH SÁCH CƠ SỞ TỪ API
-
-  Future<void> loadCourts({bool force = false}) async {
-    setState(() {
-      loadingCourts = true;
-      courtsError = null;
-    });
-
-    try {
-      final venues = await VenueApi.fetchVenues(force: force);
-
-      if (!mounted) return;
-
-      setState(() {
-        courts = venues;
-        loadingCourts = false;
-      });
-
-      _printInitialData();
-
-      if (!_restoreHandled) {
-        _restoreHandled = true;
-        _afterRestoreSession();
-      }
-    } on ApiException catch (error) {
-      if (!mounted) return;
-
-      setState(() {
-        loadingCourts = false;
-        courtsError = error.message;
-      });
-    } catch (_) {
-      if (!mounted) return;
-
-      setState(() {
-        loadingCourts = false;
-        courtsError = 'Không tải được danh sách sân. Vui lòng thử lại.';
-      });
-    }
-  }
-
-  // HIỂN THỊ DỮ LIỆU TRÊN TERMINAL
-
-  void _printInitialData() {
-    debugPrint('======================================');
-    debugPrint('BADMINTON BOOKING');
-    debugPrint('KHỞI TẠO DỮ LIỆU');
-    debugPrint('======================================');
-
-    debugPrint('Tổng số sân: ${courts.length}');
-
-    for (final court in courts) {
-      debugPrint(
-        '${court.id} | '
-        '${court.name} | '
-        '${court.pricePerHour}đ/giờ | '
-        'Môn: ${court.sport} | '
-        'Hoạt động: ${court.isActive}',
-      );
-    }
-
-    debugPrint('======================================');
-  }
-
-  // TẢI LỊCH ĐẶT CỦA KHÁCH TỪ API
-
-  Future<void> loadMyBookings() async {
-    if (!isLoggedIn || !ApiClient.hasToken) return;
-
-    try {
-      final list = await BookingApi.fetchMyBookings(courts);
-
-      if (!mounted) return;
-
-      setState(() {
-        bookings = list;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
-    } catch (_) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Không tải được lịch đặt sân.')),
-      );
-    }
-  }
-
-  // TẢI HỒ SƠ TÀI KHOẢN TỪ API
-
-  /// Lấy hồ sơ mới nhất (khi [fetch] = true) rồi cập nhật thông tin hiển thị.
-  Future<void> refreshProfile({bool fetch = true}) async {
-    if (!isLoggedIn || !ApiClient.hasToken) return;
-
-    try {
-      if (fetch) await AuthApi.fetchProfile();
-    } catch (_) {
-      // Giữ thông tin hiện có nếu không tải được.
-    }
-
-    final session = AuthApi.current;
-    if (!mounted || session == null) return;
-
-    setState(() {
-      loggedInEmail = session.email;
-      loggedInName = session.fullName;
-      loggedInPhone = session.phone;
-    });
-  }
-
-  // 6. ĐĂNG NHẬP VÀ ĐĂNG KÝ
-
-  Future<bool> authenticate(bool initialRegister) async {
-    final AuthResult? result = await showAuthPage(
-      context: context,
-      initialRegister: initialRegister,
-    );
-
-    // Người dùng đóng trang đăng nhập hoặc đăng ký.
-    if (!mounted || result == null) {
-      return false;
-    }
-
-    // Cập nhật người dùng đang đăng nhập.
-    setState(() {
-      loggedInEmail = result.email;
-      loggedInName = result.fullName;
-      loggedInPhone = result.phone;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Xin chào ${result.fullName}! '
-          'Bạn đã đăng nhập thành công.',
-        ),
-        backgroundColor: const Color(0xFF2FA672),
-      ),
-    );
-
-    // Đăng nhập xong thì tải lịch đặt và sân yêu thích của tài khoản này.
-    loadMyBookings();
-    FavoritesStore.instance.load();
-    NotificationStore.instance.start();
-
     return true;
   }
 
-  // 7. ĐĂNG XUẤT
+  /// Mở màn Thông báo (yêu cầu đăng nhập).
+  Future<void> openNotifications() async {
+    if (!await _session.ensureLoggedIn() || !mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()));
+    NotificationsViewModel.instance.refresh();
+  }
 
-  void logout() {
-    // Xóa token đăng nhập để các API khách hàng không dùng lại phiên cũ.
-    AuthApi.signOut();
-    FavoritesStore.instance.clear();
-    NotificationStore.instance.clear();
-
-    setState(() {
-      loggedInEmail = null;
-      loggedInName = null;
-      loggedInPhone = null;
-      bookings = <Booking>[];
-      tab = 0;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Bạn đã đăng xuất tài khoản.')),
+  void openFavorites() {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(builder: (_) => FavoritesScreen(courts: _home.allCourts, onBook: openCourt)),
     );
   }
-
-  // 8. KIỂM TRA ĐĂNG NHẬP TRƯỚC KHI ĐẶT SÂN
-
-  Future<bool> checkLoginBeforeBooking() async {
-    // Admin và quản lý không sử dụng tài khoản khách hàng.
-    if (!isCustomer) {
-      return true;
-    }
-
-    // Đã đăng nhập.
-    if (isLoggedIn) {
-      return true;
-    }
-
-    // Chưa đăng nhập thì mở trang đăng nhập.
-    final success = await authenticate(false);
-
-    if (!mounted) {
-      return false;
-    }
-
-    return success;
-  }
-
-  // 9. THÊM LỊCH ĐẶT SÂN
-
-  void addBooking(Booking booking) {
-    if (!mounted) return;
-
-    setState(() {
-      bookings.insert(0, booking);
-    });
-
-    debugPrint('======================================');
-    debugPrint('ĐÃ TẠO LỊCH ĐẶT');
-    debugPrint('Mã đặt sân: ${booking.id}');
-    debugPrint('Sân: ${booking.court.name}');
-    debugPrint('Tổng tiền: ${booking.totalPrice}');
-    debugPrint('Thanh toán: ${booking.paymentStatus}');
-    debugPrint('======================================');
-  }
-
-  // 10. CẬP NHẬT THANH TOÁN
-
-  void updatePayment(
-    Booking booking, {
-    required String paymentStatus,
-    required String paymentMethod,
-    String? transactionId,
-    DateTime? paidAt,
-  }) {
-    final index = bookings.indexWhere((item) => item.id == booking.id);
-
-    if (index == -1) {
-      debugPrint('Không tìm thấy lịch đặt: ${booking.id}');
-      return;
-    }
-
-    final current = bookings[index];
-
-    // Không cập nhật giao dịch đã hủy.
-    if (current.status == 'Đã hủy') {
-      return;
-    }
-
-    // Không ghi nhận thanh toán lặp.
-    if (current.paymentStatus == 'Đã thanh toán') {
-      return;
-    }
-
-    setState(() {
-      bookings[index] = current.copyWith(
-        paymentStatus: paymentStatus,
-        paymentMethod: paymentMethod,
-        transactionId: transactionId,
-        paidAt: paidAt,
-
-        // Chỉ xác nhận lịch khi có kết quả thanh toán thành công.
-        status: paymentStatus == 'Đã thanh toán'
-            ? 'Đã xác nhận'
-            : current.status,
-      );
-    });
-
-    debugPrint('======================================');
-    debugPrint('CẬP NHẬT THANH TOÁN');
-    debugPrint('Mã đặt sân: ${booking.id}');
-    debugPrint('Trạng thái: $paymentStatus');
-    debugPrint('Phương thức: $paymentMethod');
-    debugPrint('Mã giao dịch: $transactionId');
-    debugPrint('======================================');
-  }
-
-  // 11. HỦY LỊCH ĐẶT
-
-  void cancelBooking(Booking booking) {
-    final index = bookings.indexWhere((item) => item.id == booking.id);
-
-    if (index == -1) {
-      return;
-    }
-
-    final current = bookings[index];
-
-    if (current.status == 'Đã hủy') {
-      return;
-    }
-
-    setState(() {
-      bookings[index] = current.copyWith(status: 'Đã hủy');
-    });
-
-    debugPrint('Đã hủy lịch đặt: ${booking.id}');
-  }
-
-  // 12. THAY ĐỔI VAI TRÒ
-
-  void changeRole(String value) {
-    setState(() {
-      role = value;
-      tab = 0;
-    });
-  }
-
-  // 13. MỞ CHI TIẾT SÂN
 
   void openCourt(Court court) {
     Navigator.push<void>(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => VenueDetailScreen(
-          court: court,
-
-          // Callback khi khách bấm Đặt lịch trong chi tiết sân.
-          onBook: () async {
-            if (!court.isActive) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Sân hiện không hoạt động. '
-                    'Vui lòng chọn sân khác.',
-                  ),
-                ),
-              );
-
-              return;
-            }
-
-            // Kiểm tra đăng nhập.
-            final allowed = await checkLoginBeforeBooking();
-
-            if (!allowed || !mounted) {
-              return;
-            }
-
-            // Mở màn hình đặt sân.
-            await Navigator.push<void>(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => BookingScreen(
-                  court: court,
-
-                  // Callback tạo lịch đặt.
-                  onBooked: addBooking,
-
-                  // Callback cập nhật kết quả thanh toán.
-                  onPaymentUpdate: updatePayment,
-                ),
-              ),
-            );
-
-            // Quay lại sau khi đặt/thanh toán: cập nhật lịch đặt từ máy chủ.
-            if (mounted) loadMyBookings();
-          },
-        ),
+        builder: (_) => VenueDetailScreen(court: court, onBook: () => _booking.tryBooking(court)),
       ),
     );
   }
 
-  // 15. BẬT / TẮT TRẠNG THÁI SÂN
-
-  void toggleCourt(Court court) {
-    final index = courts.indexWhere((item) => item.id == court.id);
-
-    if (index == -1) {
-      return;
-    }
-
-    setState(() {
-      courts[index] = court.copyWith(isActive: !court.isActive);
-    });
+  void _logout() {
+    _session.logout();
+    _shell.setTab(AppShellViewModel.tabHome);
   }
 
-  // 16. THÊM SÂN MỚI
-  // CHỈ CHẤP NHẬN SÂN CẦU LÔNG
-
-  void addCourt(Court court) {
-    final sport = court.sport.trim().toLowerCase();
-
-    if (sport != 'cầu lông' && sport != 'cau long') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ứng dụng chỉ hỗ trợ quản lý sân cầu lông.'),
-        ),
-      );
-
-      return;
-    }
-
-    final exists = courts.any((item) => item.id == court.id);
-
-    if (exists) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Mã sân này đã tồn tại.')));
-
-      return;
-    }
-
-    setState(() {
-      courts.add(court);
-    });
-
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Đã thêm sân cầu lông.')));
-  }
-
-  // 17. TAB KHÁCH HÀNG (4 MÀN CHÍNH)
+  // 5 TAB KHÁCH HÀNG: Trang chủ, Tìm kiếm, Cộng đồng, Lịch đặt, Tài khoản
 
   List<Widget> _buildCustomerPages() {
+    final session = CurrentSession.current; // hồ sơ đọc từ CurrentSession
     return [
-      // TAB 0: TRANG CHỦ
       HomeScreen(
-        courts: courts,
-        loading: loadingCourts,
-        errorMessage: courtsError,
-        onRefresh: () => loadCourts(force: true),
-
-        loggedInEmail: loggedInEmail,
-        loggedInName: loggedInName,
-        loggedInPhone: loggedInPhone,
-
-        onAuthenticate: authenticate,
-        onLogout: logout,
+        viewModel: _home,
+        loggedInEmail: session?.email,
+        loggedInName: session?.fullName,
+        loggedInPhone: session?.phone,
+        onAuthenticate: _session.authenticate,
+        onLogout: _logout,
         onOpenNotifications: openNotifications,
-
-        onOpenSearch: () {
-          setState(() {
-            tab = 1;
-          });
-        },
-
+        onOpenChats: _chat.openList,
+        onOpenSearch: () => _shell.setTab(AppShellViewModel.tabSearch),
         onBook: openCourt,
       ),
-
-      // TAB 1: TÌM KIẾM
-      SafeArea(
-        child: SearchScreen(courts: courts, onBook: openCourt),
+      SafeArea(child: SearchScreen(courts: _home.allCourts, onBook: openCourt)),
+      // Không bọc SafeArea: màn tự vẽ header xanh phủ cả thanh trạng thái.
+      CommunityScreen(
+        requireLogin: _session.ensureLoggedIn,
+        active: _shell.tab == AppShellViewModel.tabCommunity,
+        isLoggedIn: _session.isLoggedIn,
       ),
-
-      // TAB 2: LỊCH ĐẶT
-      // BookingHistoryScreen đã tự có Scaffold và AppBar.
-      SafeArea(
-        child: BookingHistoryScreen(
-          bookings: bookings,
-          onCancelBooking: cancelBooking,
-          onPaymentUpdate: updatePayment,
-          onRefresh: loadMyBookings,
-        ),
-      ),
-
-      // TAB 3: TÀI KHOẢN
+      SafeArea(child: BookingHistoryScreen(viewModel: _history, links: _booking.historyLinks)),
       SafeArea(
         child: ProfileScreen(
-          role: role,
-          courts: courts,
-          onBook: openCourt,
+          onOpenFavorites: openFavorites,
           onOpenHistory: () {
-            setState(() => tab = 2);
-            loadMyBookings();
+            _shell.setTab(AppShellViewModel.tabBookings);
+            _history.loadMyBookings();
           },
           onOpenNotifications: openNotifications,
-          pendingPaymentCount: bookings
-              .where((b) => !b.isCancelled && b.paymentStatus == 'Chờ thanh toán')
-              .length,
-
-          // Truyền thông tin khách hàng.
-          isLoggedIn: isLoggedIn,
-          displayName: loggedInName,
-          email: loggedInEmail,
-          phone: loggedInPhone,
-
-          onAuthenticate: authenticate,
-          onLogout: logout,
-          onProfileChanged: () => refreshProfile(fetch: false),
+          onOpenChats: _chat.openList,
+          pendingPaymentCount: _shell.pendingPaymentCount, // G11.I10: lỗi tải thì không hiện số cũ
+          isLoggedIn: _session.isLoggedIn,
+          displayName: session?.fullName,
+          email: session?.email,
+          phone: session?.phone,
+          onAuthenticate: _session.authenticate,
+          onLogout: _logout,
         ),
       ),
     ];
   }
-
-  // 18. TAB QUẢN LÝ SÂN / ADMIN
-
-  List<Widget> _buildManagementPages() {
-    return [
-      // TAB 0: TỔNG QUAN
-      RoleDashboardScreen(
-        role: role,
-        courts: courts,
-        bookings: bookings,
-
-        onRoleChanged: changeRole,
-        onAddCourt: addCourt,
-        onToggleCourt: toggleCourt,
-        onCancelBooking: cancelBooking,
-      ),
-
-      // TAB 1: LỊCH SỬ ĐẶT SÂN
-      BookingHistoryScreen(
-        bookings: bookings,
-        onCancelBooking: cancelBooking,
-        onPaymentUpdate: updatePayment,
-      ),
-
-      // TAB 2: TÀI KHOẢN
-      ProfileScreen(role: role),
-    ];
-  }
-
-  // 19. THANH ĐIỀU HƯỚNG ADMIN / QUẢN LÝ
-
-  static const List<NavigationDestination> managementDestinations = [
-    NavigationDestination(
-      icon: Icon(Icons.dashboard_outlined),
-      selectedIcon: Icon(Icons.dashboard),
-      label: 'Tổng quan',
-    ),
-
-    NavigationDestination(
-      icon: Icon(Icons.calendar_month_outlined),
-      selectedIcon: Icon(Icons.calendar_month),
-      label: 'Đặt sân',
-    ),
-
-    NavigationDestination(
-      icon: Icon(Icons.person_outline),
-      selectedIcon: Icon(Icons.person),
-      label: 'Tài khoản',
-    ),
-  ];
-
-  // 20. BUILD
 
   @override
   Widget build(BuildContext context) {
-    // Xây dựng danh sách màn hình.
-    final List<Widget> pages = isCustomer
-        ? _buildCustomerPages()
-        : _buildManagementPages();
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[_shell, _home, _history, CurrentSession.notifier]),
+      builder: (context, _) => _buildShell(),
+    );
+  }
 
-    // Đảm bảo tab hợp lệ.
-    final safeTab = tab.clamp(0, pages.length - 1).toInt();
-
-    final isHomeTab = isCustomer && safeTab == 0;
-
-    // STATUS BAR
+  Widget _buildShell() {
+    final pages = _buildCustomerPages();
+    final tab = _shell.tab;
+    final overlay = _shell.hasColoredHeader ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: isHomeTab
-          ? SystemUiOverlayStyle.light.copyWith(
-              statusBarColor: Colors.transparent,
-            )
-          : SystemUiOverlayStyle.dark.copyWith(
-              statusBarColor: Colors.transparent,
-            ),
-
-      // Back của Android: đang ở tab khác Trang chủ thì về Trang chủ trước,
-      // đang ở Trang chủ thì mới thoát app.
+      value: overlay.copyWith(statusBarColor: Colors.transparent),
+      // Back của Android: tab khác Trang chủ thì về Trang chủ trước, ở Trang chủ mới thoát app.
       child: PopScope(
-        canPop: safeTab == 0,
+        canPop: tab == AppShellViewModel.tabHome,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) setState(() => tab = 0);
+          if (!didPop) _shell.setTab(AppShellViewModel.tabHome);
         },
         child: Scaffold(
-        // BODY
-        body: isCustomer
-            ? IndexedStack(index: safeTab, children: pages)
-            : SafeArea(
-                child: IndexedStack(index: safeTab, children: pages),
-              ),
-
-        // BOTTOM NAVIGATION
-        bottomNavigationBar: isCustomer
-            ? AppBottomBar(
-                currentIndex: safeTab,
-
-                onTap: (value) async {
-                  // CHƯA ĐĂNG NHẬP MÀ BẤM LỊCH ĐẶT / TÀI KHOẢN
-
-                  if ((value == 2 || value == 3) && !isLoggedIn) {
-                    final success = await authenticate(false);
-
-                    if (!mounted) return;
-
-                    // Chỉ chuyển tab sau khi đăng nhập thành công.
-                    if (success) {
-                      setState(() {
-                        tab = value;
-                      });
-                    }
-
-                    // Nếu người dùng thoát đăng nhập,
-                    // giữ nguyên tab trước đó.
-                    return;
-                  }
-
-                  // CHUYỂN TAB BÌNH THƯỜNG
-
-                  setState(() {
-                    tab = value;
-                  });
-
-                  // Vào tab Lịch đặt / Tài khoản thì tải lại dữ liệu mới nhất.
-                  if (value == 2) loadMyBookings();
-                  if (value == 3) refreshProfile();
-                },
-              )
-            : NavigationBar(
-                selectedIndex: safeTab,
-
-                onDestinationSelected: (value) {
-                  setState(() {
-                    tab = value;
-                  });
-                },
-
-                destinations: managementDestinations,
-              ),
+          body: IndexedStack(index: tab, children: pages),
+          bottomNavigationBar: AppBottomBar(currentIndex: tab, onTap: _onTabTap),
         ),
       ),
     );
+  }
+
+  Future<void> _onTabTap(int value) async {
+    // Chỉ tab LỊCH ĐẶT bắt buộc đăng nhập; Cộng đồng và Tài khoản dùng được khi chưa đăng nhập.
+    if (value == AppShellViewModel.tabBookings && !_session.isLoggedIn) {
+      final success = await LoginGate.ensure(
+        context,
+        message: 'Đăng nhập để xem và quản lý lịch đặt sân của bạn.',
+      );
+      if (!mounted) return;
+      // Chọn "Để sau" hoặc thoát đăng nhập thì giữ nguyên tab trước đó.
+      if (success) _shell.setTab(value);
+      return;
+    }
+
+    _shell.setTab(value);
+
+    // Vào tab Lịch đặt / Tài khoản thì tải lại dữ liệu mới nhất (chỉ khi đã đăng nhập); Cộng đồng tự tải khi mở.
+    if (value == AppShellViewModel.tabBookings) _history.loadMyBookings();
+    if (value == AppShellViewModel.tabProfile) _session.refreshProfile();
   }
 }

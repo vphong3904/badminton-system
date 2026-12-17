@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../core/theme/app_theme.dart';
+import 'package:badminton_app/core/theme/app_theme.dart';
+import 'package:badminton_app/shared/app_snack.dart';
 
 /// Bộ "hộp thông báo" dùng chung của app (thay cho AlertDialog / SnackBar trơn).
 ///
@@ -238,8 +239,8 @@ void showAppToast(
       : style.color;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
+    ..showSingleSnackBar(
+      SnackBar(duration: kBannerDuration, 
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
